@@ -3319,8 +3319,8 @@ function renderVuelos(lista){
       <td><span class="badge ${regionBadge(d.destino)}">${esc(d.destino)||'—'}</span></td>
       <td>${esc(d.ciudad_nombre)||'—'}</td>
       <td data-sort="${d.fecha||''}">${d.fecha?formatFecha(d.fecha):'—'}</td>
-      <td style="color:var(--green)">${d.precio?'USD '+Number(d.precio).toLocaleString('es-UY'):'—'}</td>
-      ${verNeto?`<td style="color:var(--yellow)">${netosPorCupo[d.id]!=null?'USD '+Number(netosPorCupo[d.id]).toLocaleString('es-UY'):'—'}</td>`:''}
+      <td style="color:var(--green);white-space:nowrap">${d.precio?'USD '+Number(d.precio).toLocaleString('es-UY'):'—'}</td>
+      ${verNeto?`<td style="color:var(--yellow);white-space:nowrap">${netosPorCupo[d.id]!=null?'USD '+Number(netosPorCupo[d.id]).toLocaleString('es-UY'):'—'}</td>`:''}
       <td${d.sumaTandas?` title="${esc(d.sumaTandas)}" style="border-bottom:1px dotted var(--border2)"`:''}>${d.tot}</td>
       <td class="c-red">${d.vV}</td>
       <td class="c-orange">${d.rV}</td>
