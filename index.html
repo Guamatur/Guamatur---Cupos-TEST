@@ -1214,8 +1214,8 @@ const sb=supabase.createClient(CONFIG.SUPABASE_URL,CONFIG.SUPABASE_ANON_KEY,{
 // ⚠️ Una sola versión por cadena y CORTA: el detalle va al CHANGELOG.md, no acá. Nacho ve este texto
 // completo en el encabezado (el resto ve solo el "bNN") y si es largo se desborda; además `APP_VERSION_CORTA`
 // saca el número con un match, así que dos "bNN" en la misma cadena confunden cuál es la versión.
-const APP_VERSION='Fase 2 · 2026-11-17 (b140-TEST · Mudanza a la organización Guamatur (dirección nueva) · sobre b139 (aviso al dar de baja o renombrar un vendedor con reservas vivas), b138 (cabos sueltos), b137, b136, b135, b134, b133 (salidas grupales etapa 2), b132 (menú lateral), b131)';
-// Columnas de 'vuelos' legibles por cualquier usuario. EXCLUYE precio_neto: el admin lo lee por RPC admin_get_precio_neto (gateada por es_admin). No usar select('*') sobre vuelos: la columna precio_neto quedó revocada a authenticated.
+const APP_VERSION='Fase 2 · 2026-12-02 (b141-TEST · el neto lo ven también los vendedores: ficha del cupo y columna «Neto» del listado; los Travel Partner no · «Completo» en azul · sobre b140, mudanza a la organización Guamatur)';
+// Columnas de 'vuelos' legibles por cualquier usuario. EXCLUYE precio_neto: se lee por RPC (admin_get_precio_neto de a un cupo, netos_temporada para el listado), gateadas por es_usuario_habilitado (b141: admin, Operaciones y vendedores; no el Travel Partner). No usar select('*') sobre vuelos: la columna precio_neto quedó revocada a authenticated.
 // ⚠️ Toda columna que se agregue acá necesita `grant select (col) to authenticated` en la base, si no
 // PostgREST tira 400 y se cae la pantalla entera (gotcha #6). `emitido` viene de la migración 2026-08-06.
 // `continua_de` (b101, tandas) viene de db/2026-09-15-b101-tandas.sql.
@@ -1527,6 +1527,10 @@ let ventasReducidasPorCupo={};
 // cupos". Sale de la RPC localizadores_temporada (una sola llamada por temporada). Desde b130 el Travel
 // Partner también lo recibe, solo de los cupos visibles (igual que en get_localizador).
 let localizadoresPorCupo={};
+// b141 (pedido de Rosina, 2-dic-2026) — {vuelo_id: neto}, para la columna "Neto" del listado. Sale de la RPC
+// netos_temporada (una llamada por temporada). La ven admin, Operaciones y vendedores; al Travel Partner la RPC
+// no le devuelve nada y la columna no se le dibuja.
+let netosPorCupo={};
 // b134 (pedido de Diego Busch, Aéreos; definición de Nacho: "es pago sí o no, solo usuario admin") — {vuelo_id:
 // {pagado, actualizado_por, actualizado_en}}: si el cupo ya se le pagó a la aerolínea. Solo se llena para admin, de
 // la RPC admin_cupos_pago (la tabla cupo_pago está cerrada para todos los demás). Sin fila = no está pago.
@@ -1921,7 +1925,8 @@ document.addEventListener('click',e=>{
     return (asc?r:-r)||a[2]-b[2];
   }).forEach(x=>tbody.appendChild(x[0]));
 });
-const alertaMap={CANCELADO:['badge-cancelado','Cancelado'],COMPLETO:['badge-red','Completo'],ULTIMOS:['badge-orange','Últimos cupos'],POCOS:['badge-yellow','Pocos cupos'],DISPONIBLE:['badge-green','Disponible']};
+// b141 (reporte de Rodrigo, 23-nov): "Completo" en AZUL; el rojo queda solo para "Cancelado" (antes los dos eran rojos).
+const alertaMap={CANCELADO:['badge-cancelado','Cancelado'],COMPLETO:['badge-blue','Completo'],ULTIMOS:['badge-orange','Últimos cupos'],POCOS:['badge-yellow','Pocos cupos'],DISPONIBLE:['badge-green','Disponible']};
 // Color de badge por región de marca interna
 function regionBadge(d){return d==='Brasil'?'badge-green':d==='Caribe'?'badge-orange':d==='Chile'?'badge-blue':d==='Argentina'?'badge-yellow':'badge-l';}
 function setBtnLoading(id,loading,texto='Guardar'){
@@ -2983,6 +2988,15 @@ async function cargarVuelos(){
     const {data:locs}=await sb.rpc('localizadores_temporada',{p_temporada_id:temporadaActiva});
     (locs||[]).forEach(r=>{localizadoresPorCupo[r.vuelo_id]=r.localizador;});
   }catch(e){console.warn('[PNR del listado]',e);}
+  // b141 (pedido de Rosina): el NETO de cada cupo, para la columna "Neto". Admin, Operaciones y vendedores;
+  // el Travel Partner no la pide (y la RPC igual se la negaría). Si falla, el listado sale igual, sin neto.
+  netosPorCupo={};
+  if(rolEfectivo!=='travel_partner'){
+    try{
+      const {data:nets}=await sb.rpc('netos_temporada',{p_temporada_id:temporadaActiva});
+      (nets||[]).forEach(r=>{netosPorCupo[r.vuelo_id]=r.precio_neto;});
+    }catch(e){console.warn('[neto del listado]',e);}
+  }
   // b134: columna "Pago" (¿ya se le pagó a la aerolínea?), solo admin. Si falla, el listado sale igual, sin la columna llena.
   pagoPorCupo={};
   if(rolEfectivo==='admin'){
@@ -3254,6 +3268,7 @@ function renderVuelos(lista){
   const verTandas=esAdmin||rolEfectivo==='operaciones';
   const verPnr=true;   // b124 · b130: también el Travel Partner
   const verPago=esAdmin;   // b134: "cupo pago", solo admin (con "Ver como" otro rol, no se ve)
+  const verNeto=rolEfectivo!=='travel_partner';   // b141: el neto lo ven admin, Operaciones y vendedores, no el TP
   const filas=lista.map(v=>{
     // b103 (pedido de Nacho): para quien ve UNA sola tanda por salida, esa fila ya no representa un cupo
     // sino LA SALIDA: los contadores suman toda la cadena. Si dijeran 12 cuando entre las dos tandas hay
@@ -3305,6 +3320,7 @@ function renderVuelos(lista){
       <td>${esc(d.ciudad_nombre)||'—'}</td>
       <td data-sort="${d.fecha||''}">${d.fecha?formatFecha(d.fecha):'—'}</td>
       <td style="color:var(--green)">${d.precio?'USD '+Number(d.precio).toLocaleString('es-UY'):'—'}</td>
+      ${verNeto?`<td style="color:var(--yellow)">${netosPorCupo[d.id]!=null?'USD '+Number(netosPorCupo[d.id]).toLocaleString('es-UY'):'—'}</td>`:''}
       <td${d.sumaTandas?` title="${esc(d.sumaTandas)}" style="border-bottom:1px dotted var(--border2)"`:''}>${d.tot}</td>
       <td class="c-red">${d.vV}</td>
       <td class="c-orange">${d.rV}</td>
@@ -3316,7 +3332,7 @@ function renderVuelos(lista){
     </tr>`;
   };
   // b124: la columna PNR va al final. Desde b130 la ven todos, también el Travel Partner.
-  const tabla=(arr)=>`<div class="table-wrap"><table class="sortable"><thead><tr><th>Cupo</th><th>Región</th><th>Ciudad</th><th>Fecha</th><th>Precio</th><th>Total</th><th>Vendidos</th><th>Reservados</th><th>Libres</th><th>Ocup.</th><th>Alerta</th>${verPago?'<th title="¿Ya se le pagó a la aerolínea? Solo lo ven los admin">Pago</th>':''}${verPnr?'<th>PNR</th>':''}</tr></thead><tbody>${arr.map(filaHTML).join('')}</tbody></table></div>`;
+  const tabla=(arr)=>`<div class="table-wrap"><table class="sortable"><thead><tr><th>Cupo</th><th>Región</th><th>Ciudad</th><th>Fecha</th><th>Precio</th>${verNeto?'<th title="Valor neto del cupo (costo). No lo ven los Travel Partner">Neto</th>':''}<th>Total</th><th>Vendidos</th><th>Reservados</th><th>Libres</th><th>Ocup.</th><th>Alerta</th>${verPago?'<th title="¿Ya se le pagó a la aerolínea? Solo lo ven los admin">Pago</th>':''}${verPnr?'<th>PNR</th>':''}</tr></thead><tbody>${arr.map(filaHTML).join('')}</tbody></table></div>`;
   // b96 (pedido de Nacho): los cupos que YA VIAJARON bajan a una sección aparte, plegada, al fondo.
   // 🔑 "No está a la venta" y "ya viajó" no son lo mismo: un cupo completo sigue siendo trabajo (hay
   // pasajeros que gestionar), pero uno que ya despegó no tiene por qué competir por la atención del
@@ -4168,9 +4184,10 @@ async function cargarDetalle(vueloId){
   // en la policy `paquetes_select`: a un vendedor la base directamente no se los devuelve. Acá no hace
   // falta filtrar de nuevo — si aparece un borrador es porque este usuario puede verlo.
   _paqsDetalle=(paqRel||[]).map(r=>r.paquetes).filter(Boolean);
-  // El precio neto no viaja en el select (revocado a authenticated); admin y operaciones lo traen por RPC gateada (13-jul: se sumó operaciones)
+  // El precio neto no viaja en el select (revocado a authenticated); se trae por RPC gateada (13-jul: se sumó
+  // Operaciones; b141, 2-dic-2026: también los vendedores). El Travel Partner tiene su propio detalle (cargarDetalleTP).
   let precioNetoAdmin=null;
-  if((rolEfectivo==='admin'||rolEfectivo==='operaciones')&&vuelo){const {data:pn}=await sb.rpc('admin_get_precio_neto',{p_vuelo_id:vueloId});precioNetoAdmin=pn;}
+  if(rolEfectivo!=='travel_partner'&&vuelo){const {data:pn}=await sb.rpc('admin_get_precio_neto',{p_vuelo_id:vueloId});precioNetoAdmin=pn;}
   // El localizador (PNR del operador) tampoco viaja en el select (revocado a authenticated); se trae por RPC gateada (desde b130 el Travel Partner la recibe, solo de cupos visibles; su detalle es cargarDetalleTP).
   let localizadorCupo=null;
   if(vuelo){const {data:loc}=await sb.rpc('get_localizador',{p_vuelo_id:vueloId});localizadorCupo=loc;}
@@ -4263,7 +4280,7 @@ async function cargarDetalle(vueloId){
         ${vuelo.aerolinea?`<span>✈ ${esc(vuelo.aerolinea)}</span>`:''}
         ${localizadorCupo?`<span style="color:var(--accent2)">🔑 ${esc(localizadorCupo)}</span>`:''}
         ${vuelo.precio?`<span style="color:var(--green);font-weight:500">Precio de Venta: USD ${Number(vuelo.precio).toLocaleString('es-UY')}</span>`:''}
-        ${(esAdmin||esOper)&&precioNetoAdmin?`<span style="color:var(--yellow);font-weight:500">Neto: USD ${Number(precioNetoAdmin).toLocaleString('es-UY')}</span>`:''}
+        ${precioNetoAdmin?`<span style="color:var(--yellow);font-weight:500">Neto: USD ${Number(precioNetoAdmin).toLocaleString('es-UY')}</span>`:''}
         ${cadenaTandas.length?`<span title="Misma salida, otro PNR / neto / precio. El vendedor ve una sola tanda por vez: la primera que tiene lugares para vender.">🔗 ${cadenaTandas.map((t,i)=>t.id===vueloId?`<b>Tanda ${i+1}</b>`:`<a href="#" style="color:var(--accent2)" onclick="event.preventDefault();goToDetalle('${t.id}')">Tanda ${i+1}</a>`).join(' · ')}</span>`:''}
       </div>
     </div>
