@@ -170,6 +170,9 @@
   @media (max-width:520px){.pie-reportar{justify-content:center;gap:14px}}
   .aviso-reportes{display:none;background:rgba(74,222,128,0.10);border:1px solid rgba(74,222,128,0.35);color:var(--green);border-radius:10px;padding:10px 14px;margin:0 0 14px;font-size:13px;align-items:center;gap:12px;flex-wrap:wrap}
   .aviso-reportes .cita{font-style:italic;color:var(--text)}
+  /* b142: control de documentos — aviso al vendedor y encabezado de cada cupo */
+  .aviso-documentos{display:none;background:rgba(251,191,36,0.10);border:1px solid rgba(251,191,36,0.35);color:var(--yellow);border-radius:10px;padding:10px 14px;margin:0 0 14px;font-size:13px;align-items:center;gap:12px;flex-wrap:wrap}
+  .ctrl-docs-cupo{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 14px;border-bottom:1px solid var(--border);font-size:13px}
   .rep-captura-prev{position:relative;display:inline-block;margin:8px 0}
   .rep-captura-prev img{max-width:100%;max-height:180px;border:1px solid var(--border2);border-radius:8px;display:block}
   .rep-item{border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:8px;background:var(--surface)}
@@ -240,6 +243,8 @@
     /* Íconos y orden: Operación (Cupos, Reservas) · Grupales (Grupos, Salidas grupales) · Gestión (Dashboard, Administración, Reportes) */
     body.con-lateral .nav-link[onclick*="goTo('vuelos')"]{order:1} body.con-lateral .nav-link[onclick*="goTo('vuelos')"]::before{content:'✈'}
     body.con-lateral .nav-link[onclick*="goTo('misreservas')"]{order:2} body.con-lateral .nav-link[onclick*="goTo('misreservas')"]::before{content:'🎫'}
+    /* b142: Documentos va con Operación, después de Reservas (mismo order que Reservas: la desempata el orden del HTML) */
+    body.con-lateral .nav-link[onclick*="goTo('documentos')"]{order:2} body.con-lateral .nav-link[onclick*="goTo('documentos')"]::before{content:'📄'}
     body.con-lateral .nav-link[onclick*="goTo('grupos')"]{order:3} body.con-lateral .nav-link[onclick*="goTo('grupos')"]::before{content:'👥'}
     body.con-lateral .nav-link[onclick*="goTo('salidasgrupales')"]{order:4} body.con-lateral .nav-link[onclick*="goTo('salidasgrupales')"]::before{content:'🌍'}
     body.con-lateral .nav-link[onclick*="goTo('dashboard')"]{order:5} body.con-lateral .nav-link[onclick*="goTo('dashboard')"]::before{content:'📊'}
@@ -278,6 +283,7 @@
     <button class="nav-link" id="nav-misreservas" onclick="goTo('misreservas')">Mis reservas</button>
     <button class="nav-link" id="nav-grupos" onclick="goTo('grupos')">Grupos</button>
     <button class="nav-link" id="nav-salidasgrupales" style="display:none" onclick="goTo('salidasgrupales')">Salidas grupales</button>
+    <button class="nav-link" id="nav-documentos" style="display:none" onclick="goTo('documentos')" title="Pasajeros vendidos sin documento, edad al viajar y vencimientos">Documentos<span id="nav-documentos-badge" class="badge-nuevos" style="display:none"></span></button>
     <button class="nav-link" id="nav-admin" style="display:none" onclick="goTo('admin')">Administración</button>
     <button class="nav-link" id="nav-reportes" style="display:none" onclick="goTo('reportes')">Reportes<span id="nav-reportes-badge" class="badge-nuevos" style="display:none"></span></button>
   </div>
@@ -313,6 +319,7 @@
     <button class="mobile-menu-btn" id="mobile-misreservas" onclick="goTo('misreservas');toggleMobileMenu()">🎫 Mis reservas</button>
     <button class="mobile-menu-btn" id="mobile-grupos" onclick="goTo('grupos');toggleMobileMenu()">👥 Grupos</button>
     <button class="mobile-menu-btn" id="mobile-salidasgrupales" style="display:none" onclick="goTo('salidasgrupales');toggleMobileMenu()">🌍 Salidas grupales</button>
+    <button class="mobile-menu-btn" id="mobile-documentos" style="display:none" onclick="goTo('documentos');toggleMobileMenu()">📄 Documentos</button>
     <button class="mobile-menu-btn" id="mobile-admin" style="display:none" onclick="goTo('admin');toggleMobileMenu()">⚙️ Administración</button>
     <button class="mobile-menu-btn" id="mobile-reportes" style="display:none" onclick="goTo('reportes');toggleMobileMenu()">⚑ Reportes</button>
     <button class="mobile-menu-btn" id="btn-mi-firma-mobile" onclick="toggleMobileMenu();abrirModalFirma()">✍️ Mi firma en los paquetes</button>
@@ -342,6 +349,8 @@
 <!-- b128: lo que el usuario reportó volvió con novedad (resuelto, descartado o con respuesta). Va ARRIBA: si no
      ve que su reporte sirvió, la próxima vez manda un WhatsApp. -->
 <div id="aviso-reportes" class="aviso-reportes" style="max-width:1200px;margin:12px auto 0"></div>
+<!-- b142: al vendedor, sus pasajeros vendidos sin documento (o con el vencimiento a revisar) -->
+<div id="aviso-documentos" class="aviso-documentos" style="max-width:1200px;margin:12px auto 0"></div>
 
 <div id="screen-dashboard" class="screen">
   <div id="dashboard-content"><div class="loading"><div class="spinner"></div>Cargando...</div></div>
@@ -374,6 +383,13 @@
 <!-- b131: SALIDAS GRUPALES (solo admin y Operaciones; lo arma cargarSalidasGrupales / abrirSalidaGrupal) -->
 <div id="screen-salidasgrupales" class="screen">
   <div id="grp-content"><div class="loading"><div class="spinner"></div>Cargando...</div></div>
+</div>
+
+<!-- b142: CONTROL DE DOCUMENTOS (D36) — pasajeros vendidos contra las copias que guarda la app de Documentos -->
+<div id="screen-documentos" class="screen">
+  <div style="font-size:18px;font-weight:600">Control de documentos</div>
+  <div id="ctrl-docs-explica" style="font-size:12px;color:var(--muted);margin:4px 0 14px">Los pasajeros vendidos de los cupos que todavía no salieron, con el documento que se guardó desde la app de Documentos: si falta, la edad al viajar y si el documento vence antes de los 6 meses del regreso. Lo que se agregue o se borre a mano en el Drive no se ve acá.</div>
+  <div id="ctrl-docs-content"><div class="loading"><div class="spinner"></div>Cargando...</div></div>
 </div>
 
 <div id="screen-vuelos" class="screen">
@@ -1170,6 +1186,9 @@ const CONFIG={
     'La presentación en los aeropuertos debe ser de 3 horas antes de cada salida de vuelo.'
   ],
   ATLAS_ENABLED:true,
+  // b142: la app de Documentos (foto del documento → Atlas + copia en el Drive). El botón «📄 Subir documentos» de cada
+  // cupo la abre con ?cupo=<id> y el cupo ya elegido. Vacío = el botón no aparece.
+  DOCUMENTOS_URL:'https://guamatur-documentos.onrender.com/',
   // b118 — LLAVE MAESTRA DE PAQUETES. En false NO se dibuja NADA de paquetes: ni el "📦 Agregar
   // paquetes" del menú de gestión, ni el bloque del detalle del cupo, ni la firma del menú del usuario.
   // 🔑 Está en FALSE a propósito (pedido de Nacho, 23-set, antes de irse de licencia): el circuito
@@ -1214,7 +1233,7 @@ const sb=supabase.createClient(CONFIG.SUPABASE_URL,CONFIG.SUPABASE_ANON_KEY,{
 // ⚠️ Una sola versión por cadena y CORTA: el detalle va al CHANGELOG.md, no acá. Nacho ve este texto
 // completo en el encabezado (el resto ve solo el "bNN") y si es largo se desborda; además `APP_VERSION_CORTA`
 // saca el número con un match, así que dos "bNN" en la misma cadena confunden cuál es la versión.
-const APP_VERSION='Fase 2 · 2026-12-02 (b141-TEST · el neto lo ven también los vendedores: ficha del cupo y columna «Neto» del listado; los Travel Partner no · «Completo» en azul · sobre b140, mudanza a la organización Guamatur)';
+const APP_VERSION='Fase 2 · 2026-12-22 (b142-TEST · control de documentos: pestaña «Documentos» con los vendidos sin documento, la edad al viajar y el vencimiento a 6 meses del regreso · botón «Subir documentos» en cada cupo · sobre b141)';
 // Columnas de 'vuelos' legibles por cualquier usuario. EXCLUYE precio_neto: se lee por RPC (admin_get_precio_neto de a un cupo, netos_temporada para el listado), gateadas por es_usuario_habilitado (b141: admin, Operaciones y vendedores; no el Travel Partner). No usar select('*') sobre vuelos: la columna precio_neto quedó revocada a authenticated.
 // ⚠️ Toda columna que se agregue acá necesita `grant select (col) to authenticated` en la base, si no
 // PostgREST tira 400 y se cae la pantalla entera (gotcha #6). `emitido` viene de la migración 2026-08-06.
@@ -1678,6 +1697,7 @@ async function iniciarSesion(session){
   else if(esGestorTP){const vc=document.getElementById('ver-como');if(vc){vc.innerHTML='<option value="vendedor">👁 Vista: Vendedora</option><option value="travel_partner">👁 Vista: Travel Partner</option>';vc.style.display='inline-block';vc.value='vendedor';}}
   aplicarRolEfectivoUI();
   iniciarReportesUI();  // b128: pie "reportar / sugerir", pestaña Reportes del gestor y aviso de vuelta
+  iniciarControlDocsUI(); // b142: pestaña "Documentos", su contador y el aviso al vendedor
   // El vencimiento de reservas corre server-side (función vencer_reservas() + pg_cron), no en el cliente.
   // El vendedor aterriza en Cupos (su pantalla operativa); el admin en el Dashboard de gestión.
   goTo(rolEfectivo==='admin'?'dashboard':'vuelos');
@@ -1757,6 +1777,9 @@ function aplicarRolEfectivoUI(){
   // b131: Salidas grupales · b133: también el vendedor (ve las salidas a la venta sin cantidades y reserva a su
   // nombre); el travel partner no. La RLS de grupal_* le sigue negando las tablas: el vendedor va por RPC.
   ['nav-salidasgrupales','mobile-salidasgrupales'].forEach(id=>{const e=document.getElementById(id);if(e)e.style.display=veGrupales()?'':'none';});
+  // b142: "Documentos" — para todos menos el Travel Partner, y sólo si la base ya tiene el control (ver iniciarControlDocsUI).
+  ['nav-documentos','mobile-documentos'].forEach(id=>{const e=document.getElementById(id);if(e)e.style.display=(tp||!_ctrlDocsDisponible)?'none':'';});
+  const avd=document.getElementById('aviso-documentos'); if(avd&&tp) avd.style.display='none';
   const todas=verReservasDeTodos();
   const nmr=document.getElementById('nav-misreservas'); if(nmr) nmr.textContent=todas?'Reservas':'Mis reservas';
   const mmr=document.getElementById('mobile-misreservas'); if(mmr) mmr.textContent=todas?'🎫 Reservas':'🎫 Mis reservas';
@@ -1786,6 +1809,7 @@ function cambiarVista(rol){
   else if(id==='screen-grupos') cargarGrupos();
   else if(id==='screen-salidasgrupales'){if(!veGrupales()){goTo('vuelos');return;}cargarSalidasGrupales();}
   else if(id==='screen-reportes') cargarReportesGestion();
+  else if(id==='screen-documentos') cargarControlDocs();
   else if(id==='screen-admin') cargarAdmin();
   else if(id==='screen-detalle'&&currentVueloId) cargarDetalle(currentVueloId);
   else goTo(rolEfectivo==='admin'?'dashboard':'vuelos');
@@ -1805,7 +1829,7 @@ function goTo(s){
   document.querySelectorAll('.screen').forEach(x=>x.classList.remove('active'));
   document.querySelectorAll('.nav-link').forEach(x=>x.classList.remove('active'));
   document.getElementById('screen-'+s).classList.add('active');
-  const idx={dashboard:0,vuelos:1,misreservas:2,grupos:3,salidasgrupales:4,admin:5,reportes:6}; // b127: "Grupos" antes de Administración · b128: "Reportes" al final · b131: "Salidas grupales" después de Grupos
+  const idx={dashboard:0,vuelos:1,misreservas:2,grupos:3,salidasgrupales:4,documentos:5,admin:6,reportes:7}; // b127: "Grupos" antes de Administración · b128: "Reportes" al final · b131: "Salidas grupales" después de Grupos · b142: "Documentos" después de Salidas grupales
   const links=document.querySelectorAll('.nav-link');
   if(idx[s]!==undefined&&links[idx[s]]) links[idx[s]].classList.add('active');
   if(s==='dashboard') cargarDashboard();
@@ -1814,6 +1838,7 @@ function goTo(s){
   if(s==='grupos') cargarGrupos();
   if(s==='salidasgrupales'){_grpSalidaId=null;cargarSalidasGrupales();}   // desde la pestaña: siempre el tablero
   if(s==='reportes') cargarReportesGestion();
+  if(s==='documentos') cargarControlDocs();
   if(s==='admin'){adminCargado=false;cargarAdmin();}
 }
 
@@ -2415,6 +2440,200 @@ async function chequearReportesNovedad(){
 async function cerrarAvisoReportes(){
   const c=document.getElementById('aviso-reportes');if(c)c.style.display='none';
   try{await sb.rpc('marcar_reportes_cupos_vistos');}catch(e){}
+}
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// b142 · CONTROL DE DOCUMENTOS (D36: mail de Mikaela del 17-dic y pedido de Nacho del 21-dic-2026)
+// Los pasajeros VENDIDOS (y sus bebés) de los cupos que todavía no salieron, contra las copias que guarda la app de
+// Documentos (tabla documentos_copias; la RPC control_documentos devuelve las dos cosas). Admin y Operaciones ven
+// todos; el vendedor, los suyos y los de quien asiste (lo filtra la base). Para cada pasajero: si tiene documento, la
+// edad al viajar (a la fecha de ida) y si el documento vence antes de los 6 meses del regreso.
+// El cruce es por cupo + ficha + nombre, sin tildes, signos ni orden de las palabras («PÉREZ Juan» = «Juan Pérez»):
+// primero los nombres iguales; después, si en Cupos el nombre quedó incompleto, uno contenido en el otro (con dos
+// palabras como mínimo). Un documento de la ficha que no coincide con nadie se muestra como «con otro nombre», para
+// revisarlo a ojo: ante la duda se marca, no se da por bueno.
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+let _ctrlDocsDisponible=false;   // la base tiene el control (en producción, recién con la migración b142)
+let _ctrlDocsDatos=null;         // lo último que devolvió control_documentos, ya cruzado (armarControlDocs)
+let _ctrlDocsCuando=0;           // cuándo se trajo (para refrescar al volver a la pestaña)
+let _ctrlDocsTemporada='';       // '' = todas
+let _ctrlDocsSoloPendientes=true;
+let _ctrlDocsNombresTemp={};     // id de temporada → nombre
+
+// El apóstrofo y el punto se borran (O'NEILL = ONEILL, D'ALESSANDRO = DALESSANDRO); el guion y el resto separan palabras.
+const _docPalabras=s=>sinTildes(s).replace(/['’`´.]/g,'').replace(/[^a-z0-9]+/g,' ').trim().split(' ').filter(Boolean);
+const _docFicha=f=>String(f==null?'':f).trim().replace(/^0+(?=\d)/,'');
+/** 'AAAA-MM-DD' → Date local (sin el corrimiento de zona de new Date('AAAA-MM-DD')). */
+function _docFecha(s){const m=String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})/);return m?new Date(+m[1],+m[2]-1,+m[3]):null;}
+/** Años y meses cumplidos a una fecha. */
+function _docEdad(nac,en){
+  if(!nac||!en)return null;
+  let meses=(en.getFullYear()-nac.getFullYear())*12+(en.getMonth()-nac.getMonth());
+  if(en.getDate()<nac.getDate())meses--;
+  return meses<0?null:{anios:Math.floor(meses/12),meses};
+}
+const _docEdadTexto=e=>!e?'—':e.anios<2?`${e.meses} ${e.meses===1?'mes':'meses'}`:`${e.anios} años`;
+const _docTipo=t=>({PAS:'Pasaporte',CI:'Cédula',OTR:'Documento'})[String(t||'').toUpperCase()]||'Documento';
+
+/** Cruza vendidos y copias. Devuelve { alcance, vuelos: Map, orden: [ids], filas, huerfanos }. */
+function armarControlDocs(d){
+  const hoy=ahoraUY();hoy.setHours(0,0,0,0);
+  const vuelos=new Map((d.vuelos||[]).map(v=>[v.id,v]));
+  const docs=(d.documentos||[]).map((x,i)=>({...x,_i:i,_pal:_docPalabras(`${x.apellido||''} ${x.nombre||''}`),_usado:false}));
+  const filas=(d.vendidos||[]).map(p=>({...p,_pal:_docPalabras(`${p.apellido||''} ${p.nombre||''}`),doc:null,igual:false}));
+  const misma=(a,b)=>a.length>0&&a.length===b.length&&[...a].sort().join(' ')===[...b].sort().join(' ');
+  const contenido=(a,b)=>{const [ch,gr]=a.length<=b.length?[a,b]:[b,a];return ch.length>=2&&ch.every(w=>gr.includes(w));};
+  // Mismo cupo y misma ficha (sin los ceros de adelante). Si de un lado no hay ficha, alcanza con el cupo.
+  const candidatos=f=>docs.filter(x=>x.vuelo_id===f.vuelo_id&&(!_docFicha(f.ficha)||!_docFicha(x.ficha)||_docFicha(x.ficha)===_docFicha(f.ficha)));
+  for(const regla of [misma,contenido]){
+    filas.forEach(f=>{
+      if(f.doc)return;
+      const c=candidatos(f).filter(x=>(regla===misma||!x._usado)&&regla(f._pal,x._pal));
+      if(!c.length)return;
+      c.sort((a,b)=>String(b.creado_en||'').localeCompare(String(a.creado_en||''))); // la copia más nueva manda
+      f.doc=c[0];f.igual=regla===misma;c.forEach(x=>{x._usado=true;});
+    });
+  }
+  filas.forEach(f=>{
+    const v=vuelos.get(f.vuelo_id)||{};
+    const ida=_docFecha(v.fecha),vuelta=_docFecha(v.fecha_regreso)||ida;
+    // La fecha de nacimiento sale del documento; la del bebé, si todavía no hay documento, de Cupos.
+    f.edad=_docEdad(_docFecha(f.doc&&f.doc.fecha_nacimiento)||_docFecha(f.fecha_nacimiento),ida);
+    f.venc=null;
+    if(!f.doc){f.otros=candidatos(f).filter(x=>!x._usado);f.estado=f.otros.length?'otro':'falta';return;}
+    f.otros=[];
+    const venc=_docFecha(f.doc.vencimiento);
+    const limite=vuelta?new Date(vuelta.getFullYear(),vuelta.getMonth()+6,vuelta.getDate()):null;
+    if(venc&&venc<hoy) f.venc={rojo:true,texto:'Vencido'};
+    else if(venc&&ida&&venc<ida) f.venc={rojo:true,texto:'Vence antes del viaje'};
+    else if(venc&&limite&&venc<limite) f.venc={rojo:false,texto:'Vence antes de los 6 meses del regreso'};
+    f.estado=f.venc?'vence':'ok';
+  });
+  const mostrados=new Set(filas.flatMap(f=>(f.otros||[]).map(x=>x._i)));
+  const huerfanos=docs.filter(x=>!x._usado&&!mostrados.has(x._i));
+  return {alcance:d.alcance||'ninguno',vuelos,orden:(d.vuelos||[]).map(v=>v.id),filas,huerfanos};
+}
+
+async function traerControlDocs(){
+  try{
+    const [{data,error},{data:temps}]=await Promise.all([
+      sb.rpc('control_documentos',{p_temporada:null}),
+      sb.from('temporadas').select('id,nombre')
+    ]);
+    if(error)throw error;
+    _ctrlDocsNombresTemp=Object.fromEntries((temps||[]).map(t=>[t.id,t.nombre]));
+    _ctrlDocsDatos=armarControlDocs(data||{});
+    _ctrlDocsCuando=Date.now();
+    actualizarAvisosDocs();
+    return {ok:true};
+  }catch(e){return {error:(e&&e.message)||String(e)};}
+}
+
+/** Al entrar: si la base tiene el control, aparece la pestaña con su contador (y el aviso, al vendedor). */
+async function iniciarControlDocsUI(){
+  const r=await traerControlDocs();
+  if(r.error)console.warn('control_documentos:',r.error);
+  _ctrlDocsDisponible=!r.error&&_ctrlDocsDatos&&_ctrlDocsDatos.alcance!=='ninguno';
+  const tp=rolEfectivo==='travel_partner';
+  ['nav-documentos','mobile-documentos'].forEach(id=>{const e=document.getElementById(id);if(e)e.style.display=(tp||!_ctrlDocsDisponible)?'none':'';});
+}
+// Volver a esta pestaña (p. ej. después de subir un documento en la de Documentos) refresca el contador y la pantalla.
+document.addEventListener('visibilitychange',async()=>{
+  if(document.visibilityState!=='visible'||!_ctrlDocsDisponible||Date.now()-_ctrlDocsCuando<60000)return;
+  const r=await traerControlDocs();
+  if(!r.error&&document.getElementById('screen-documentos')?.classList.contains('active'))pintarControlDocs();
+});
+
+function actualizarAvisosDocs(){
+  const D=_ctrlDocsDatos;if(!D)return;
+  const pend=D.filas.filter(f=>f.estado!=='ok');
+  const b=document.getElementById('nav-documentos-badge');
+  if(b){b.textContent=pend.length||'';b.style.display=pend.length?'inline-block':'none';}
+  const caja=document.getElementById('aviso-documentos');if(!caja)return;
+  let cerrado=false;try{cerrado=sessionStorage.getItem('cupos-aviso-documentos')==='cerrado';}catch(e){}
+  // El aviso es para el vendedor (lo suyo). Admin y Operaciones tienen la pestaña con el contador.
+  if(D.alcance!=='propios'||!pend.length||rolEfectivo==='travel_partner'||cerrado){caja.style.display='none';caja.innerHTML='';return;}
+  const sin=pend.filter(f=>f.estado!=='vence').length,venc=pend.length-sin;
+  const partes=[];
+  if(sin)partes.push(`<b>${sin}</b> ${sin===1?'pasajero vendido':'pasajeros vendidos'} sin documento`);
+  if(venc)partes.push(`<b>${venc}</b> con el vencimiento del documento a revisar`);
+  caja.innerHTML=`<span>📄 Tenés ${partes.join(' y ')}.</span><button class="btn-sm" onclick="goTo('documentos')">Ver cuáles</button><button class="btn-sm" onclick="cerrarAvisoDocs()">Más tarde</button>`;
+  caja.style.display='flex';
+}
+function cerrarAvisoDocs(){
+  try{sessionStorage.setItem('cupos-aviso-documentos','cerrado');}catch(e){}
+  const c=document.getElementById('aviso-documentos');if(c)c.style.display='none';
+}
+
+async function cargarControlDocs(){
+  const cont=document.getElementById('ctrl-docs-content');if(!cont)return;
+  cont.innerHTML='<div class="loading"><div class="spinner"></div>Cargando...</div>';
+  const r=await traerControlDocs();
+  if(r.error){cont.innerHTML=`<div class="loading" style="color:var(--red)">No se pudo cargar el control de documentos (${esc(r.error)}).</div>`;return;}
+  pintarControlDocs();
+}
+
+function pintarControlDocs(){
+  const cont=document.getElementById('ctrl-docs-content');if(!cont||!_ctrlDocsDatos)return;
+  const D=_ctrlDocsDatos,propios=D.alcance==='propios';
+  const temps=[...new Set([...D.vuelos.values()].map(v=>v.temporada_id).filter(Boolean))];
+  if(_ctrlDocsTemporada&&!temps.includes(_ctrlDocsTemporada))_ctrlDocsTemporada='';
+  const enTemp=x=>!_ctrlDocsTemporada||(D.vuelos.get(x.vuelo_id)||{}).temporada_id===_ctrlDocsTemporada;
+  const filas=D.filas.filter(enTemp),huerf=D.huerfanos.filter(enTemp);
+  const n=k=>filas.filter(f=>f.estado===k).length;
+  let html=`<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end;margin-bottom:14px">
+    <div style="display:flex;flex-direction:column;gap:3px"><label class="form-label" style="font-size:10px;margin:0">Temporada</label>
+      <select class="form-select" style="width:auto;min-width:200px" onchange="_ctrlDocsTemporada=this.value;pintarControlDocs()"><option value="">Todas</option>${temps.map(t=>`<option value="${esc(t)}"${t===_ctrlDocsTemporada?' selected':''}>${esc(_ctrlDocsNombresTemp[t]||'(sin nombre)')}</option>`).join('')}</select></div>
+    <label style="display:flex;gap:6px;align-items:center;font-size:13px;cursor:pointer;padding-bottom:8px"><input type="checkbox" ${_ctrlDocsSoloPendientes?'checked':''} onchange="_ctrlDocsSoloPendientes=this.checked;pintarControlDocs()"> Sólo lo que falta o hay que revisar</label>
+  </div>
+  <div class="kpi-grid" style="margin-bottom:18px">
+    <div class="kpi-card"><div class="kpi-label">${propios?'Mis pasajeros vendidos':'Pasajeros vendidos'}</div><div class="kpi-value">${filas.length}</div></div>
+    <div class="kpi-card"><div class="kpi-label">Sin documento</div><div class="kpi-value c-red">${n('falta')}</div></div>
+    <div class="kpi-card"><div class="kpi-label">Documento con otro nombre</div><div class="kpi-value c-orange">${n('otro')}</div></div>
+    <div class="kpi-card"><div class="kpi-label">Vencimiento a revisar</div><div class="kpi-value" style="color:var(--yellow)">${n('vence')}</div></div>
+    <div class="kpi-card"><div class="kpi-label">Con documento</div><div class="kpi-value c-green">${n('ok')}</div></div>
+  </div>`;
+  const porVuelo=new Map();
+  filas.forEach(f=>{if(!porVuelo.has(f.vuelo_id))porVuelo.set(f.vuelo_id,[]);porVuelo.get(f.vuelo_id).push(f);});
+  let algun=false;
+  D.orden.forEach(id=>{
+    const v=D.vuelos.get(id),todas=porVuelo.get(id)||[],hu=huerf.filter(x=>x.vuelo_id===id);
+    const pend=todas.filter(f=>f.estado!=='ok'),mostrar=_ctrlDocsSoloPendientes?pend:todas;
+    if(!v||(!mostrar.length&&!hu.length))return;
+    algun=true;
+    const cuenta=k=>todas.filter(f=>f.estado===k).length;
+    html+=`<div class="table-wrap" style="margin-bottom:16px"><div class="ctrl-docs-cupo">
+      <b style="font-size:14px">${esc(v.nombre)}</b>
+      <span style="color:var(--muted)">📅 ${formatFecha(v.fecha)}${v.fecha_regreso?` → ${formatFecha(v.fecha_regreso)}`:''}</span>
+      <span style="color:var(--muted)">${todas.length} ${todas.length===1?'vendido':'vendidos'}</span>
+      ${cuenta('falta')?`<span class="badge badge-red">${cuenta('falta')} sin documento</span>`:''}
+      ${cuenta('otro')?`<span class="badge badge-orange">${cuenta('otro')} con otro nombre</span>`:''}
+      ${cuenta('vence')?`<span class="badge badge-yellow">${cuenta('vence')} vencimiento a revisar</span>`:''}
+      ${(todas.length&&!pend.length)?'<span class="badge badge-green">todos con documento</span>':''}
+      <span style="flex:1"></span>
+      <button class="btn-sm" onclick="goToDetalle('${esc(id)}')">Ver cupo</button>
+      ${CONFIG.DOCUMENTOS_URL?`<a class="btn-sm" style="text-decoration:none" href="${esc(CONFIG.DOCUMENTOS_URL)}?cupo=${encodeURIComponent(id)}" target="_blank" rel="noopener" title="Abre la app de Documentos con este cupo ya elegido">📄 Subir documentos</a>`:''}
+    </div>`;
+    if(mostrar.length){
+      html+=`<table><thead><tr><th>Pasajero</th><th>Ficha</th><th>Vendedor</th><th>Documento</th><th>Edad al viajar</th><th>Vencimiento</th></tr></thead><tbody>`;
+      mostrar.forEach(f=>{
+        const nom=`${esc(f.apellido||'')} ${esc(f.nombre||'')}`.trim()||'<span style="color:var(--muted)">(sin nombre)</span>';
+        let docCell;
+        if(f.estado==='falta') docCell='<span class="badge badge-red">Falta</span>';
+        else if(f.estado==='otro') docCell=`<span class="badge badge-orange">Con otro nombre</span><div style="font-size:11px;color:var(--muted);margin-top:3px">En la ficha hay: ${f.otros.map(x=>`${esc(x.apellido||'')} ${esc(x.nombre||'')}`.trim()).join(' · ')}</div>`;
+        else docCell=`<span class="badge badge-green">✓ ${_docTipo(f.doc.tipo_documento)}</span>${f.igual?'':`<div style="font-size:11px;color:var(--muted);margin-top:3px">En el documento: ${esc(f.doc.apellido||'')} ${esc(f.doc.nombre||'')}</div>`}`;
+        const vencCell=!f.doc?'<span style="color:var(--muted)">—</span>'
+          :!f.doc.vencimiento?'<span style="color:var(--muted)">sin dato</span>'
+          :`${formatFecha(f.doc.vencimiento)}${f.venc?`<div style="font-size:11px;font-weight:600;color:${f.venc.rojo?'var(--red)':'var(--yellow)'}">⚠ ${f.venc.texto}</div>`:''}`;
+        html+=`<tr><td>${nom}${f.bebe?' <span class="badge badge-l">bebé</span>':''}</td><td>${esc(f.ficha||'—')}</td><td>${esc(f.vendedor||'—')}</td><td>${docCell}</td><td title="${f.edad?'A la fecha de ida':'Sin fecha de nacimiento: aparece al subir el documento'}">${_docEdadTexto(f.edad)}</td><td>${vencCell}</td></tr>`;
+      });
+      html+='</tbody></table>';
+    }
+    if(hu.length) html+=`<div style="padding:10px 14px;font-size:12px;color:var(--muted);border-top:1px solid var(--border)">📎 Documentos guardados en este cupo que no coinciden con ningún pasajero vendido: ${hu.map(x=>`${esc(x.apellido||'')} ${esc(x.nombre||'')}${x.ficha?` (ficha ${esc(x.ficha)})`:''}`.trim()).join(' · ')}. Puede ser un N.º de ficha mal escrito o un pasajero que todavía no figura como vendido.</div>`;
+    html+='</div>';
+  });
+  if(!algun) html+=`<div style="padding:16px;color:var(--muted);font-size:14px">${!filas.length?(propios?'No tenés pasajeros vendidos en cupos que todavía no salieron.':'No hay pasajeros vendidos en cupos que todavía no salieron.'):'Todo en orden: todos los pasajeros vendidos tienen su documento y ninguno vence antes de tiempo.'}</div>`;
+  cont.innerHTML=html;
 }
 
 // ---- Gestión (solo quien gestiona) ----
@@ -4289,6 +4508,7 @@ async function cargarDetalle(vueloId){
       <button class="btn btn-success" onclick="abrirModalReservar('${vueloId}',${lVReservable},'${idsLibres.join(',')}',${bloqLibres},${esVueloC},${accLibres},${lV})">+ Reservar lugares</button>
       ${(CONFIG.ATLAS_ENABLED&&misRParaCarga>0)?`<button class="btn btn-primary" title="Trae los pasajeros de una ficha de Atlas y los reparte en los lugares Reservados" onclick="abrirModalCargarFicha('${vueloId}')">📥 Cargar ficha en lugares R (${misRParaCarga})</button>`:''}
       <button class="btn btn-excel" onclick="exportarExcel('${vueloId}')">⬇ Excel</button>
+      ${CONFIG.DOCUMENTOS_URL?`<a class="btn btn-outline" style="text-decoration:none" href="${esc(CONFIG.DOCUMENTOS_URL)}?cupo=${encodeURIComponent(vueloId)}" target="_blank" rel="noopener" title="Abre la app de Documentos con este cupo ya elegido, para subir el documento de un pasajero">📄 Subir documentos</a>`:''}
       ${((esAdmin||esOper)&&rV>0)?`<button class="btn btn-outline" title="Darle más horas a una reserva para que no se venza sola" onclick="abrirEstirarVencimiento('${vueloId}')">⏱ Estirar vencimiento (${rV})</button>`:''}
       ${(!esAdmin&&misReservas.length)?`<button class="btn btn-danger" onclick="abrirModalEliminar('${vueloId}')">🗑 Liberar mis reservas (${misReservas.length})</button>`:''}
       ${(esAdmin||esOper)?`<details class="menu-gestionar"><summary>⚙ Gestionar cupo ▾</summary><div class="menu-panel">
