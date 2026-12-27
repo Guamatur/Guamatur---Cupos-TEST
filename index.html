@@ -1233,7 +1233,7 @@ const sb=supabase.createClient(CONFIG.SUPABASE_URL,CONFIG.SUPABASE_ANON_KEY,{
 // ⚠️ Una sola versión por cadena y CORTA: el detalle va al CHANGELOG.md, no acá. Nacho ve este texto
 // completo en el encabezado (el resto ve solo el "bNN") y si es largo se desborda; además `APP_VERSION_CORTA`
 // saca el número con un match, así que dos "bNN" en la misma cadena confunden cuál es la versión.
-const APP_VERSION='Fase 2 · 2026-12-27 (b143-TEST · voucher: la llegada sale con su fecha — si el vuelo llega al día siguiente, el voucher dice el día siguiente, aunque el tramo no tenga el +1.)';
+const APP_VERSION='Fase 2 · 2026-12-27 (b144-TEST · pedidos del equipo: cancelados al fondo, Ficha y Factura intercambiadas, Mis reservas por fecha de viaje. Incluye b142 y b143.)';
 // Columnas de 'vuelos' legibles por cualquier usuario. EXCLUYE precio_neto: se lee por RPC (admin_get_precio_neto de a un cupo, netos_temporada para el listado), gateadas por es_usuario_habilitado (b141: admin, Operaciones y vendedores; no el Travel Partner). No usar select('*') sobre vuelos: la columna precio_neto quedó revocada a authenticated.
 // ⚠️ Toda columna que se agregue acá necesita `grant select (col) to authenticated` en la base, si no
 // PostgREST tira 400 y se cae la pantalla entera (gotcha #6). `emitido` viene de la migración 2026-08-06.
@@ -1876,7 +1876,7 @@ function formatFechaHora(s){
 // vencer_reservas() y avisos_vencimiento_pendientes() en el servidor.
 // ⚠️ La regla del vencimiento vive DUPLICADA en 4 lugares y se cambian JUNTOS, o el mail de aviso
 // anuncia una fecha y el cron vence en otra: vencer_reservas(), avisos_vencimiento_pendientes(),
-// esta función y el critMap de "Mis reservas".
+// esta función y el _misCrit de "Mis reservas".
 // b87: los lugares de una acción comercial (preventa) vencen en 48 h. **El plazo más corto manda:**
 // en un cupo crítico siguen siendo 24 h — aflojar a 48 justo en el cupo más escaso sería lo contrario
 // de para qué existe esa regla. `esAccion` = el lugar tiene accion_id.
@@ -3077,6 +3077,10 @@ async function avisarSolicitudGrupo(s,evento,nota){
 }
 
 // ── MIS RESERVAS (vista del vendedor: todas sus reservas y ventas) ──
+// b144 (pedido de Jessica Melián): filtro por fecha de viaje. Se carga una vez y el filtro redibuja sólo la lista
+// (mismo esquema que "Reservas" de admin/Operaciones).
+let _misFilas=[],_misCrit={};
+const _misFiltro={desde:'',hasta:''};
 async function cargarMisReservas(){
   const tit=document.getElementById('misreservas-titulo');
   if(tit) tit.textContent=verReservasDeTodos()?'Reservas':'Mis reservas';
@@ -3089,21 +3093,43 @@ async function cargarMisReservas(){
     .in('vendedor',nombresQuePuedoOperar()).neq('status','L').eq('cancelado',false);
   if(error){console.error('[MisReservas]',error);cont.innerHTML='<div class="loading" style="color:var(--red)">Error al cargar</div>';return;}
   const norm=p=>{const l=Array.isArray(p.lugares)?p.lugares[0]:p.lugares;const v=Array.isArray(p.vuelos)?p.vuelos[0]:p.vuelos;return {...p,lug:l||{},vue:v||{}};};
-  const filas=(data||[]).map(norm).filter(f=>!f.lug.reducido);
-  const reservas=filas.filter(f=>f.status==='R');
-  const vendidos=filas.filter(f=>f.status==='V'&&!f.lug.es_espera);
+  _misFilas=(data||[]).map(norm).filter(f=>!f.lug.reducido);
   // Criticidad por cupo (≤3 vendibles → la reserva vence en 24h, si no 72h) para mostrar el vencimiento real
-  const vueloIdsR=[...new Set(reservas.map(f=>f.vuelo_id))];
-  const critMap={};
+  const vueloIdsR=[...new Set(_misFilas.filter(f=>f.status==='R').map(f=>f.vuelo_id))];
+  _misCrit={};
   if(vueloIdsR.length){
     const {data:vv}=await sb.from('vista_vuelos').select('id,libres,bloqueados').in('id',vueloIdsR);
     // Desde b80 los lugares bloqueados por Operaciones CUENTAN como stock, así que ya no se restan
     // (antes acá decía `libres - bloqueados`, y esta pantalla mostraba un vencimiento distinto al de
     // la planilla y al que aplica el servidor).
-    (vv||[]).forEach(v=>{critMap[v.id]=(v.libres||0)<=3;});
+    (vv||[]).forEach(v=>{_misCrit[v.id]=(v.libres||0)<=3;});
   }
+  if(!_misFilas.length){_misFiltro.desde='';_misFiltro.hasta='';}
+  cont.innerHTML=`${_misFilas.length?`<div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:16px;display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
+      <div><label class="form-label" for="mis-desde">Viaja desde</label><input class="form-input" type="date" id="mis-desde" style="width:170px" value="${esc(_misFiltro.desde)}" onchange="_misFiltro.desde=this.value;renderMisReservas()"/></div>
+      <div><label class="form-label" for="mis-hasta">Viaja hasta</label><input class="form-input" type="date" id="mis-hasta" style="width:170px" value="${esc(_misFiltro.hasta)}" onchange="_misFiltro.hasta=this.value;renderMisReservas()"/></div>
+      <button class="btn btn-outline" id="mis-limpiar" onclick="limpiarFiltroMisReservas()">Ver todas</button>
+      <div id="mis-cuantas" style="font-size:12px;color:var(--muted);padding-bottom:10px"></div>
+    </div>`:''}<div id="mis-reservas-lista"></div>`;
+  renderMisReservas();
+}
+function limpiarFiltroMisReservas(){
+  _misFiltro.desde='';_misFiltro.hasta='';
+  ['mis-desde','mis-hasta'].forEach(id=>{const e=document.getElementById(id);if(e)e.value='';});
+  renderMisReservas();
+}
+function renderMisReservas(){
+  const cont=document.getElementById('mis-reservas-lista');
+  if(!cont)return;
+  const {desde,hasta}=_misFiltro, filtrando=!!(desde||hasta);
+  // Los dos extremos entran. Con filtro puesto, un cupo sin fecha no aparece (no se sabe si cumple).
+  const filas=!filtrando?_misFilas:_misFilas.filter(f=>{const d=String(f.vue.fecha||'').slice(0,10);return !!d&&(!desde||d>=desde)&&(!hasta||d<=hasta);});
+  const btnL=document.getElementById('mis-limpiar');if(btnL)btnL.style.display=filtrando?'':'none';
+  const cuantas=document.getElementById('mis-cuantas');if(cuantas)cuantas.textContent=filtrando?`Mostrando ${filas.length} de ${_misFilas.length}`:'';
+  const reservas=filas.filter(f=>f.status==='R');
+  const vendidos=filas.filter(f=>f.status==='V'&&!f.lug.es_espera);
   // b87: el lugar de una acción comercial vence en 48 h — misma regla que el servidor (plazoHoras).
-  const vencDe=f=>{if(f.status!=='R'||f.lug.es_espera||!f.fecha_reserva)return null;const esC=!!critMap[f.vuelo_id];const esAcc=!!f.lug.accion_id;const ex=Number(f.vencimiento_horas_extra)||0;return {ms:new Date(f.fecha_reserva).getTime()+(plazoHoras(esC,esAcc,f.plazo_horas)+ex)*3600000,info:vencimientoReserva(f.fecha_reserva,esC,ex,esAcc,f.plazo_horas)};};
+  const vencDe=f=>{if(f.status!=='R'||f.lug.es_espera||!f.fecha_reserva)return null;const esC=!!_misCrit[f.vuelo_id];const esAcc=!!f.lug.accion_id;const ex=Number(f.vencimiento_horas_extra)||0;return {ms:new Date(f.fecha_reserva).getTime()+(plazoHoras(esC,esAcc,f.plazo_horas)+ex)*3600000,info:vencimientoReserva(f.fecha_reserva,esC,ex,esAcc,f.plazo_horas)};};
   let html=`<div class="kpi-grid" style="margin-bottom:20px">
     <div class="kpi-card"><div class="kpi-label">Mis reservas</div><div class="kpi-value c-orange">${reservas.length}</div></div>
     <div class="kpi-card"><div class="kpi-label">Mis lugares vendidos</div><div class="kpi-value c-green">${vendidos.length}</div></div>
@@ -3111,7 +3137,7 @@ async function cargarMisReservas(){
   const orden={R:0,V:1};
   const lista=[...filas].sort((a,b)=>{if(orden[a.status]!==orden[b.status])return orden[a.status]-orden[b.status];if(a.status==='R'){const va=vencDe(a),vb=vencDe(b);return (va?va.ms:Infinity)-(vb?vb.ms:Infinity);}return String(a.vue.fecha||'').localeCompare(String(b.vue.fecha||''));});
   if(!lista.length){
-    html+='<div style="padding:16px;color:var(--muted);font-size:14px">Todavía no tenés reservas ni ventas registradas.</div>';
+    html+=`<div style="padding:16px;color:var(--muted);font-size:14px">${!_misFilas.length?'Todavía no tenés reservas ni ventas registradas.':(desde&&hasta&&desde>hasta)?'La fecha «desde» es posterior a la fecha «hasta»: revisalas.':'No tenés reservas ni ventas que viajen en esas fechas.'}</div>`;
   } else {
     html+=`<div class="table-wrap"><table><thead><tr><th>Cupo</th><th>Destino</th><th>Fecha de viaje</th><th>Pasajero</th><th>Status</th><th title="El precio del cupo cuando reservaste. Si Aéreos lo cambia después, tu reserva queda con este.">Precio</th><th>Falta para cerrar</th><th>Vence</th><th>Fecha de reserva</th><th></th></tr></thead><tbody>`;
     lista.forEach(f=>{
@@ -3561,12 +3587,24 @@ function renderVuelos(lista){
   // ⚠️ Un cupo SIN fecha nunca se archiva: no se esconde algo que no se puede fechar.
   const hoy=fechaHoyISO();
   const yaViajo=d=>!!d.fecha&&String(d.fecha).slice(0,10)<hoy;
-  const vivos=filasVisibles.filter(d=>!yaViajo(d)), viajados=filasVisibles.filter(yaViajo);
+  // b144 (pedido de Rodrigo): los CANCELADOS (total 0) también bajan, a su propia sección plegada, al fondo de todo.
+  // En Verano 2027 eran 55 de 79 y, al ordenar por fecha, quedaban mezclados con los que se venden.
+  // 🔴 Excepción: uno con ventas VIVAS adentro (alerta de b121) no baja: es algo que alguien tiene que ir a arreglar.
+  const esCancelado=d=>d.tot===0&&!ventasReducidasPorCupo[d.id];
+  const cancelados=filasVisibles.filter(esCancelado), enPie=filasVisibles.filter(d=>!esCancelado(d));
+  const vivos=enPie.filter(d=>!yaViajo(d)), viajados=enPie.filter(yaViajo);
   let html=vivos.length?tabla(vivos):'<div class="loading">No quedan cupos por salir en esta temporada</div>';
   if(viajados.length){
     html+=`<details style="margin-top:20px">
       <summary style="cursor:pointer;font-size:13px;color:var(--muted);font-weight:600;padding:8px 0;user-select:none">✈ Ya viajaron · ${viajados.length} cupo${viajados.length===1?'':'s'}</summary>
       <div style="margin-top:8px;opacity:.85">${tabla(viajados)}</div>
+    </details>`;
+  }
+  if(cancelados.length){
+    // Si lo único que hay son cancelados (p. ej. se buscó uno por nombre), la sección sale abierta.
+    html+=`<details style="margin-top:20px"${vivos.length||viajados.length?'':' open'}>
+      <summary style="cursor:pointer;font-size:13px;color:var(--muted);font-weight:600;padding:8px 0;user-select:none">🚫 Cancelados · ${cancelados.length} cupo${cancelados.length===1?'':'s'}</summary>
+      <div style="margin-top:8px;opacity:.85">${tabla(cancelados)}</div>
     </details>`;
   }
   cont.innerHTML=html;
@@ -4758,10 +4796,10 @@ async function cargarDetalle(vueloId){
       <td style="max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(p?.hotel)||'—'}</td>
       <td>${esc(p?.vendedor)||'—'}${tpTag}</td>
       <td>${statusCell}</td>
-      <td>${esc(p?.factura)||'—'}</td>
+      <td>${esc(p?.ficha)||'—'}</td>
       <td>${libreSeat?'—':formatFechaHora(p?.fecha_reserva||p?.creado_en)}${(!libreSeat&&p?.precio_reserva!=null&&vuelo?.precio!=null&&Number(p.precio_reserva)!==Number(vuelo.precio))?`<div style="font-size:10px;color:var(--yellow)" title="El precio del cupo cambió después de esta reserva: la reserva queda con el precio que tenía (b138).">reservado a USD ${Number(p.precio_reserva).toLocaleString('es-UY')}</div>`:''}</td>
       <td class="${vencCls}">${st==='R'?(l.es_espera?'<span style="color:var(--muted)">sin venc. (espera)</span>':vText):(st==='V'?'<span style="color:var(--green)">Vendida</span>':'—')}</td>
-      <td>${esc(p?.ficha)||'—'}</td>
+      <td>${esc(p?.factura)||'—'}</td>
       <td style="max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(p?.comentarios)}">${(p?.comentarios&&!libreSeat)?`<span style="color:var(--yellow);font-weight:600">💬 ${esc(p.comentarios)}</span>`:'—'}</td>
       ${tdVoucher}
       ${hasAccion?`<td><div style="display:flex;gap:6px;flex-wrap:wrap">${accionCell}</div></td>`:''}
@@ -4775,7 +4813,8 @@ async function cargarDetalle(vueloId){
   }
 
   const thVoucher=colVoucher?`<th title="Tildar cuando el voucher ya se le envió al cliente. Lo ven y lo marcan Operaciones y los administradores.">🎫 Voucher enviado</th>`:'';
-  const headPlanilla=`<tr><th>#</th><th>Primer apellido</th><th>Segundo apellido</th><th>Primer nombre</th><th>Segundo nombre</th><th>Hotel</th><th>Vendedor</th><th>Status</th><th>Factura</th><th>Fecha reserva</th><th>Vencimiento</th><th>Ficha</th><th title="Comentarios y pedidos adicionales del pasajero (asiento, comida, asistencia…)">Comentarios / pedidos</th>${thVoucher}<th></th></tr>`;
+  // b144 (pedido de Rodrigo): Ficha y Factura intercambiadas; la ficha se usa después de la venta y quedaba fuera de la pantalla.
+  const headPlanilla=`<tr><th>#</th><th>Primer apellido</th><th>Segundo apellido</th><th>Primer nombre</th><th>Segundo nombre</th><th>Hotel</th><th>Vendedor</th><th>Status</th><th>Ficha</th><th>Fecha reserva</th><th>Vencimiento</th><th>Factura</th><th title="Comentarios y pedidos adicionales del pasajero (asiento, comida, asistencia…)">Comentarios / pedidos</th>${thVoucher}<th></th></tr>`;
   html+=`<div class="table-wrap"><table class="planilla"><thead>${headPlanilla}</thead><tbody>`;
   lugaresActivos.forEach((l,idx)=>{html+=fila(l,'activo',true,numCols-1,idx+1);});
   if(lugaresReducidos.length){
