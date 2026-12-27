@@ -172,6 +172,8 @@
   .aviso-reportes .cita{font-style:italic;color:var(--text)}
   /* b142: control de documentos — aviso al vendedor y encabezado de cada cupo */
   .aviso-documentos{display:none;background:rgba(251,191,36,0.10);border:1px solid rgba(251,191,36,0.35);color:var(--yellow);border-radius:10px;padding:10px 14px;margin:0 0 14px;font-size:13px;align-items:center;gap:12px;flex-wrap:wrap}
+  .ctrl-docs-ficha{vertical-align:middle;border-left:1px solid var(--border);border-right:1px solid var(--border)}
+  .ctrl-docs-ficha>div{margin-bottom:5px} .ctrl-docs-ficha>div:last-child{margin-bottom:0}
   .ctrl-docs-cupo{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 14px;border-bottom:1px solid var(--border);font-size:13px}
   .rep-captura-prev{position:relative;display:inline-block;margin:8px 0}
   .rep-captura-prev img{max-width:100%;max-height:180px;border:1px solid var(--border2);border-radius:8px;display:block}
@@ -1233,7 +1235,7 @@ const sb=supabase.createClient(CONFIG.SUPABASE_URL,CONFIG.SUPABASE_ANON_KEY,{
 // ⚠️ Una sola versión por cadena y CORTA: el detalle va al CHANGELOG.md, no acá. Nacho ve este texto
 // completo en el encabezado (el resto ve solo el "bNN") y si es largo se desborda; además `APP_VERSION_CORTA`
 // saca el número con un match, así que dos "bNN" en la misma cadena confunden cuál es la versión.
-const APP_VERSION='Fase 2 · 2026-12-27 (b145-TEST · pedidos del equipo: cancelados al fondo, Ficha y Factura intercambiadas, Mis reservas por temporada y fecha de viaje. Incluye b142 y b143.)';
+const APP_VERSION='Fase 2 · 2026-12-27 (b146-TEST · control de documentos: botón «Subir» en cada ficha, que abre Documentos con el cupo y la ficha puestos. Incluye b142 a b145.)';
 // Columnas de 'vuelos' legibles por cualquier usuario. EXCLUYE precio_neto: se lee por RPC (admin_get_precio_neto de a un cupo, netos_temporada para el listado), gateadas por es_usuario_habilitado (b141: admin, Operaciones y vendedores; no el Travel Partner). No usar select('*') sobre vuelos: la columna precio_neto quedó revocada a authenticated.
 // ⚠️ Toda columna que se agregue acá necesita `grant select (col) to authenticated` en la base, si no
 // PostgREST tira 400 y se cae la pantalla entera (gotcha #6). `emitido` viene de la migración 2026-08-06.
@@ -2459,6 +2461,7 @@ let _ctrlDocsCuando=0;           // cuándo se trajo (para refrescar al volver a
 let _ctrlDocsTemporada='';       // '' = todas
 let _ctrlDocsSoloPendientes=true;
 let _ctrlDocsNombresTemp={};     // id de temporada → nombre
+let _ctrlDocsAbrio=0;            // cuándo se tocó «Subir» por última vez (al volver, la lista se refresca enseguida)
 
 // El apóstrofo y el punto se borran (O'NEILL = ONEILL, D'ALESSANDRO = DALESSANDRO); el guion y el resto separan palabras.
 const _docPalabras=s=>sinTildes(s).replace(/['’`´.]/g,'').replace(/[^a-z0-9]+/g,' ').trim().split(' ').filter(Boolean);
@@ -2538,8 +2541,10 @@ async function iniciarControlDocsUI(){
   ['nav-documentos','mobile-documentos'].forEach(id=>{const e=document.getElementById(id);if(e)e.style.display=(tp||!_ctrlDocsDisponible)?'none':'';});
 }
 // Volver a esta pestaña (p. ej. después de subir un documento en la de Documentos) refresca el contador y la pantalla.
+// Si se tocó «Subir» en los últimos 15 minutos, enseguida; si no, como mucho una vez por minuto.
 document.addEventListener('visibilitychange',async()=>{
-  if(document.visibilityState!=='visible'||!_ctrlDocsDisponible||Date.now()-_ctrlDocsCuando<60000)return;
+  const espera=Date.now()-_ctrlDocsAbrio<900000?2000:60000;
+  if(document.visibilityState!=='visible'||!_ctrlDocsDisponible||Date.now()-_ctrlDocsCuando<espera)return;
   const r=await traerControlDocs();
   if(!r.error&&document.getElementById('screen-documentos')?.classList.contains('active'))pintarControlDocs();
 });
@@ -2571,6 +2576,18 @@ async function cargarControlDocs(){
   const r=await traerControlDocs();
   if(r.error){cont.innerHTML=`<div class="loading" style="color:var(--red)">No se pudo cargar el control de documentos (${esc(r.error)}).</div>`;return;}
   pintarControlDocs();
+}
+
+/**
+ * El botón de cada FICHA: abre Documentos con el cupo, «La ficha ya está creada» y el número puestos. El vendedor sólo arrastra
+ * las fotos de esa familia. Sin ficha (o con una que no es un número) no hay botón: queda el del cupo.
+ */
+function _docBotonFicha(vueloId,ficha,filas){
+  const num=String(ficha==null?'':ficha).trim();
+  if(!CONFIG.DOCUMENTOS_URL||!/^\d{1,12}$/.test(num))return '';
+  const faltan=filas.filter(f=>f.estado==='falta'||f.estado==='otro').length;
+  if(!faltan&&!filas.some(f=>f.estado==='vence'))return ''; // la ficha está completa
+  return `<a class="btn-sm" style="text-decoration:none;white-space:nowrap" href="${esc(CONFIG.DOCUMENTOS_URL)}?cupo=${encodeURIComponent(vueloId)}&ficha=${encodeURIComponent(num)}" target="_blank" rel="noopener" onclick="_ctrlDocsAbrio=Date.now()" title="Abre la app de Documentos lista para esta ficha: sólo falta arrastrar las fotos">📄 Subir${faltan?` (${faltan})`:' el nuevo'}</a>`;
 }
 
 function pintarControlDocs(){
@@ -2612,11 +2629,16 @@ function pintarControlDocs(){
       ${(todas.length&&!pend.length)?'<span class="badge badge-green">todos con documento</span>':''}
       <span style="flex:1"></span>
       <button class="btn-sm" onclick="goToDetalle('${esc(id)}')">Ver cupo</button>
-      ${CONFIG.DOCUMENTOS_URL?`<a class="btn-sm" style="text-decoration:none" href="${esc(CONFIG.DOCUMENTOS_URL)}?cupo=${encodeURIComponent(id)}" target="_blank" rel="noopener" title="Abre la app de Documentos con este cupo ya elegido">📄 Subir documentos</a>`:''}
+      ${CONFIG.DOCUMENTOS_URL?`<a class="btn-sm" style="text-decoration:none" href="${esc(CONFIG.DOCUMENTOS_URL)}?cupo=${encodeURIComponent(id)}" target="_blank" rel="noopener" onclick="_ctrlDocsAbrio=Date.now()" title="Abre la app de Documentos con este cupo ya elegido">📄 Subir documentos</a>`:''}
     </div>`;
     if(mostrar.length){
       html+=`<table><thead><tr><th>Pasajero</th><th>Ficha</th><th>Vendedor</th><th>Documento</th><th>Edad al viajar</th><th>Vencimiento</th></tr></thead><tbody>`;
-      mostrar.forEach(f=>{
+      // Una familia (misma ficha) ocupa filas seguidas: el N.º y su botón van una sola vez, a la altura de todas.
+      const grupos=new Map();
+      mostrar.forEach(f=>{const k=_docFicha(f.ficha)||f.id;if(!grupos.has(k))grupos.set(k,[]);grupos.get(k).push(f);});
+      [...grupos.values()].forEach(g=>g.forEach((f,i)=>{
+        const boton=i?'':_docBotonFicha(id,f.ficha,g);
+        const fichaCell=i?'':`<td${g.length>1?` rowspan="${g.length}"`:''} class="ctrl-docs-ficha"><div>${esc(f.ficha||'—')}</div>${boton}</td>`;
         const nom=`${esc(f.apellido||'')} ${esc(f.nombre||'')}`.trim()||'<span style="color:var(--muted)">(sin nombre)</span>';
         let docCell;
         if(f.estado==='falta') docCell='<span class="badge badge-red">Falta</span>';
@@ -2625,8 +2647,8 @@ function pintarControlDocs(){
         const vencCell=!f.doc?'<span style="color:var(--muted)">—</span>'
           :!f.doc.vencimiento?'<span style="color:var(--muted)">sin dato</span>'
           :`${formatFecha(f.doc.vencimiento)}${f.venc?`<div style="font-size:11px;font-weight:600;color:${f.venc.rojo?'var(--red)':'var(--yellow)'}">⚠ ${f.venc.texto}</div>`:''}`;
-        html+=`<tr><td>${nom}${f.bebe?' <span class="badge badge-l">bebé</span>':''}</td><td>${esc(f.ficha||'—')}</td><td>${esc(f.vendedor||'—')}</td><td>${docCell}</td><td title="${f.edad?'A la fecha de ida':'Sin fecha de nacimiento: aparece al subir el documento'}">${_docEdadTexto(f.edad)}</td><td>${vencCell}</td></tr>`;
-      });
+        html+=`<tr><td>${nom}${f.bebe?' <span class="badge badge-l">bebé</span>':''}</td>${fichaCell}<td>${esc(f.vendedor||'—')}</td><td>${docCell}</td><td title="${f.edad?'A la fecha de ida':'Sin fecha de nacimiento: aparece al subir el documento'}">${_docEdadTexto(f.edad)}</td><td>${vencCell}</td></tr>`;
+      }));
       html+='</tbody></table>';
     }
     if(hu.length) html+=`<div style="padding:10px 14px;font-size:12px;color:var(--muted);border-top:1px solid var(--border)">📎 Documentos guardados en este cupo que no coinciden con ningún pasajero vendido: ${hu.map(x=>`${esc(x.apellido||'')} ${esc(x.nombre||'')}${x.ficha?` (ficha ${esc(x.ficha)})`:''}`.trim()).join(' · ')}. Puede ser un N.º de ficha mal escrito o un pasajero que todavía no figura como vendido.</div>`;
