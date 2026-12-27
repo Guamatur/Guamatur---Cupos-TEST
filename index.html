@@ -1233,7 +1233,7 @@ const sb=supabase.createClient(CONFIG.SUPABASE_URL,CONFIG.SUPABASE_ANON_KEY,{
 // ⚠️ Una sola versión por cadena y CORTA: el detalle va al CHANGELOG.md, no acá. Nacho ve este texto
 // completo en el encabezado (el resto ve solo el "bNN") y si es largo se desborda; además `APP_VERSION_CORTA`
 // saca el número con un match, así que dos "bNN" en la misma cadena confunden cuál es la versión.
-const APP_VERSION='Fase 2 · 2026-12-22 (b142-TEST · control de documentos: pestaña «Documentos» con los vendidos sin documento, la edad al viajar y el vencimiento a 6 meses del regreso · botón «Subir documentos» en cada cupo · sobre b141)';
+const APP_VERSION='Fase 2 · 2026-12-27 (b143-TEST · voucher: la llegada sale con su fecha — si el vuelo llega al día siguiente, el voucher dice el día siguiente, aunque el tramo no tenga el +1.)';
 // Columnas de 'vuelos' legibles por cualquier usuario. EXCLUYE precio_neto: se lee por RPC (admin_get_precio_neto de a un cupo, netos_temporada para el listado), gateadas por es_usuario_habilitado (b141: admin, Operaciones y vendedores; no el Travel Partner). No usar select('*') sobre vuelos: la columna precio_neto quedó revocada a authenticated.
 // ⚠️ Toda columna que se agregue acá necesita `grant select (col) to authenticated` en la base, si no
 // PostgREST tira 400 y se cae la pantalla entera (gotcha #6). `emitido` viene de la migración 2026-08-06.
@@ -6043,6 +6043,24 @@ async function tipoPasajeroAtlas(p){
 // con las condiciones de contratación. Este es el ticket, y lo ven SOLO Operaciones y administradores
 // (decisión de Nacho): no es una pieza del vendedor.
 // Es SIEMPRE individual: un voucher por pasajero, con su infant asociado si lo tiene.
+// U5 (pedido de Rodrigo, 23-dic-2026): la LLEGADA del voucher lleva SU fecha, no la de la salida. Es el día
+// siguiente si la llegada dice "+1" (o "+2"), o si es más temprano que la salida: un vuelo nocturno cargado
+// sin el +1 (en dic había ~75 tramos así; la carga masiva no lo pone). Misma regla que `paqDiaSig` en
+// paquetes. Devuelve {fecha:'DD/MM/AAAA', hora:'HH:MM'} sin el "+1"; sin fecha entendible, todo tal cual.
+function llegadaDelTramo(t,anioCupo,mesCupo){
+  const crudo=String(t?.llegada||'').trim();
+  const m=/^(.*?)\s*\+\s*(\d)$/.exec(crudo);
+  const hora=m?m[1].trim():crudo;
+  let dias=m?+m[2]:0;
+  if(!m){
+    const a=/^(\d{1,2}):(\d{2})$/.exec(String(t?.salida||'').trim()), b=/^(\d{1,2}):(\d{2})$/.exec(hora);
+    if(a&&b&&(+b[1]*60+ +b[2])<(+a[1]*60+ +a[2])) dias=1;
+  }
+  const p=/^(\d{4})-(\d{2})-(\d{2})$/.exec(fechaTramoAISO(t?.fecha,anioCupo,mesCupo)||'');
+  if(!p) return {fecha:String(t?.fecha||''),hora:crudo};
+  const d=new Date(Date.UTC(+p[1],+p[2]-1,+p[3]+dias));
+  return {fecha:`${String(d.getUTCDate()).padStart(2,'0')}/${String(d.getUTCMonth()+1).padStart(2,'0')}/${d.getUTCFullYear()}`,hora};
+}
 async function imprimirVoucherPasajero(vueloId,lugarId){
   const [{data:v},{data:lugs},{data:infs}]=await Promise.all([
     sb.from('vuelos').select(VUELO_COLS).eq('id',vueloId).single(),
@@ -6078,7 +6096,8 @@ async function imprimirVoucherPasajero(vueloId,lugarId){
   const it=Array.isArray(v.itinerario)?v.itinerario:[];
   const filas=it.map(t=>{
     const f=fechaLarga(t.fecha);
-    return `<tr><td>${compania(t.aerolinea)}</td><td class="vue">${esc(t.vuelo)||'—'}</td><td>${punto(t.origen)}</td><td class="hh">${esc(f)} ${esc(t.salida)||''}</td><td>${punto(t.destino)}</td><td class="hh">${esc(f)} ${esc(t.llegada)||''}</td></tr>`;
+    const ll=llegadaDelTramo(t,anioCupo,mesCupo);   // U5: la llegada lleva SU fecha (vuelo nocturno = día siguiente)
+    return `<tr><td>${compania(t.aerolinea)}</td><td class="vue">${esc(t.vuelo)||'—'}</td><td>${punto(t.origen)}</td><td class="hh">${esc(f)} ${esc(t.salida)||''}</td><td>${punto(t.destino)}</td><td class="hh">${esc(ll.fecha)} ${esc(ll.hora)}</td></tr>`;
   }).join('');
   // b95: adulto o menor sale de Atlas (ver tipoPasajeroAtlas). El INFANT no se consulta: ese ya lo sabe
   // Cupos, porque vive en la tabla `infants` con su fecha de nacimiento.
