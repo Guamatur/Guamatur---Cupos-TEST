@@ -1233,7 +1233,7 @@ const sb=supabase.createClient(CONFIG.SUPABASE_URL,CONFIG.SUPABASE_ANON_KEY,{
 // ⚠️ Una sola versión por cadena y CORTA: el detalle va al CHANGELOG.md, no acá. Nacho ve este texto
 // completo en el encabezado (el resto ve solo el "bNN") y si es largo se desborda; además `APP_VERSION_CORTA`
 // saca el número con un match, así que dos "bNN" en la misma cadena confunden cuál es la versión.
-const APP_VERSION='Fase 2 · 2026-12-27 (b144-TEST · pedidos del equipo: cancelados al fondo, Ficha y Factura intercambiadas, Mis reservas por fecha de viaje. Incluye b142 y b143.)';
+const APP_VERSION='Fase 2 · 2026-12-27 (b145-TEST · pedidos del equipo: cancelados al fondo, Ficha y Factura intercambiadas, Mis reservas por temporada y fecha de viaje. Incluye b142 y b143.)';
 // Columnas de 'vuelos' legibles por cualquier usuario. EXCLUYE precio_neto: se lee por RPC (admin_get_precio_neto de a un cupo, netos_temporada para el listado), gateadas por es_usuario_habilitado (b141: admin, Operaciones y vendedores; no el Travel Partner). No usar select('*') sobre vuelos: la columna precio_neto quedó revocada a authenticated.
 // ⚠️ Toda columna que se agregue acá necesita `grant select (col) to authenticated` en la base, si no
 // PostgREST tira 400 y se cae la pantalla entera (gotcha #6). `emitido` viene de la migración 2026-08-06.
@@ -3077,10 +3077,10 @@ async function avisarSolicitudGrupo(s,evento,nota){
 }
 
 // ── MIS RESERVAS (vista del vendedor: todas sus reservas y ventas) ──
-// b144 (pedido de Jessica Melián): filtro por fecha de viaje. Se carga una vez y el filtro redibuja sólo la lista
+// b144 (pedido de Jessica Melián): filtro por fecha de viaje. b145 (pedido de Nacho): y por temporada; los dos se combinan. Se carga una vez y el filtro redibuja sólo la lista
 // (mismo esquema que "Reservas" de admin/Operaciones).
 let _misFilas=[],_misCrit={};
-const _misFiltro={desde:'',hasta:''};
+const _misFiltro={temporada:'',desde:'',hasta:''};
 async function cargarMisReservas(){
   const tit=document.getElementById('misreservas-titulo');
   if(tit) tit.textContent=verReservasDeTodos()?'Reservas':'Mis reservas';
@@ -3089,7 +3089,7 @@ async function cargarMisReservas(){
   cont.innerHTML='<div class="loading"><div class="spinner"></div>Cargando...</div>';
   const nombre=vendedores.find(v=>v.email===currentUser?.email)?.nombre||currentUser?.email||'';
   const {data,error}=await sb.from('pasajeros')
-    .select('id,status,fecha_reserva,creado_en,primer_apellido,primer_nombre,ficha,factura,vuelo_id,vencimiento_horas_extra,plazo_horas,precio_reserva,lugares(id,numero_lugar,es_espera,reducido,accion_id),vuelos(nombre,destino,fecha,precio)')
+    .select('id,status,fecha_reserva,creado_en,primer_apellido,primer_nombre,ficha,factura,vuelo_id,vencimiento_horas_extra,plazo_horas,precio_reserva,lugares(id,numero_lugar,es_espera,reducido,accion_id),vuelos(nombre,destino,fecha,temporada_id,precio)')
     .in('vendedor',nombresQuePuedoOperar()).neq('status','L').eq('cancelado',false);
   if(error){console.error('[MisReservas]',error);cont.innerHTML='<div class="loading" style="color:var(--red)">Error al cargar</div>';return;}
   const norm=p=>{const l=Array.isArray(p.lugares)?p.lugares[0]:p.lugares;const v=Array.isArray(p.vuelos)?p.vuelos[0]:p.vuelos;return {...p,lug:l||{},vue:v||{}};};
@@ -3104,8 +3104,15 @@ async function cargarMisReservas(){
     // la planilla y al que aplica el servidor).
     (vv||[]).forEach(v=>{_misCrit[v.id]=(v.libres||0)<=3;});
   }
+  // Sólo las temporadas donde tiene algo, igual que en "Reservas".
+  const {data:temps}=await sb.from('temporadas').select('id,nombre,activa').order('creado_en',{ascending:false});
+  const tempsConDatos=(temps||[]).filter(t=>_misFilas.some(f=>f.vue.temporada_id===t.id));
   if(!_misFilas.length){_misFiltro.desde='';_misFiltro.hasta='';}
+  // Si la temporada elegida ya no tiene nada suyo, se limpia: si no, quedaría filtrando sin que se vea por qué.
+  if(!tempsConDatos.some(t=>t.id===_misFiltro.temporada))_misFiltro.temporada='';
+  const optTemp=(v,txt)=>`<option value="${esc(v)}"${v===_misFiltro.temporada?' selected':''}>${esc(txt)}</option>`;
   cont.innerHTML=`${_misFilas.length?`<div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:16px;display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
+      <div><label class="form-label" for="mis-temporada">Temporada</label><select class="form-select" id="mis-temporada" style="width:190px" onchange="_misFiltro.temporada=this.value;renderMisReservas()">${optTemp('','Todas')}${tempsConDatos.map(t=>optTemp(t.id,t.nombre+(t.activa?'':' (inactiva)'))).join('')}</select></div>
       <div><label class="form-label" for="mis-desde">Viaja desde</label><input class="form-input" type="date" id="mis-desde" style="width:170px" value="${esc(_misFiltro.desde)}" onchange="_misFiltro.desde=this.value;renderMisReservas()"/></div>
       <div><label class="form-label" for="mis-hasta">Viaja hasta</label><input class="form-input" type="date" id="mis-hasta" style="width:170px" value="${esc(_misFiltro.hasta)}" onchange="_misFiltro.hasta=this.value;renderMisReservas()"/></div>
       <button class="btn btn-outline" id="mis-limpiar" onclick="limpiarFiltroMisReservas()">Ver todas</button>
@@ -3114,16 +3121,16 @@ async function cargarMisReservas(){
   renderMisReservas();
 }
 function limpiarFiltroMisReservas(){
-  _misFiltro.desde='';_misFiltro.hasta='';
-  ['mis-desde','mis-hasta'].forEach(id=>{const e=document.getElementById(id);if(e)e.value='';});
+  _misFiltro.temporada='';_misFiltro.desde='';_misFiltro.hasta='';
+  ['mis-temporada','mis-desde','mis-hasta'].forEach(id=>{const e=document.getElementById(id);if(e)e.value='';});
   renderMisReservas();
 }
 function renderMisReservas(){
   const cont=document.getElementById('mis-reservas-lista');
   if(!cont)return;
-  const {desde,hasta}=_misFiltro, filtrando=!!(desde||hasta);
-  // Los dos extremos entran. Con filtro puesto, un cupo sin fecha no aparece (no se sabe si cumple).
-  const filas=!filtrando?_misFilas:_misFilas.filter(f=>{const d=String(f.vue.fecha||'').slice(0,10);return !!d&&(!desde||d>=desde)&&(!hasta||d<=hasta);});
+  const {temporada,desde,hasta}=_misFiltro, porFecha=!!(desde||hasta), filtrando=!!(temporada||porFecha);
+  // Los dos extremos entran. Con fechas puestas, un cupo sin fecha no aparece (no se sabe si cumple).
+  const filas=_misFilas.filter(f=>{if(temporada&&f.vue.temporada_id!==temporada)return false;if(!porFecha)return true;const d=String(f.vue.fecha||'').slice(0,10);return !!d&&(!desde||d>=desde)&&(!hasta||d<=hasta);});
   const btnL=document.getElementById('mis-limpiar');if(btnL)btnL.style.display=filtrando?'':'none';
   const cuantas=document.getElementById('mis-cuantas');if(cuantas)cuantas.textContent=filtrando?`Mostrando ${filas.length} de ${_misFilas.length}`:'';
   const reservas=filas.filter(f=>f.status==='R');
@@ -3137,7 +3144,7 @@ function renderMisReservas(){
   const orden={R:0,V:1};
   const lista=[...filas].sort((a,b)=>{if(orden[a.status]!==orden[b.status])return orden[a.status]-orden[b.status];if(a.status==='R'){const va=vencDe(a),vb=vencDe(b);return (va?va.ms:Infinity)-(vb?vb.ms:Infinity);}return String(a.vue.fecha||'').localeCompare(String(b.vue.fecha||''));});
   if(!lista.length){
-    html+=`<div style="padding:16px;color:var(--muted);font-size:14px">${!_misFilas.length?'Todavía no tenés reservas ni ventas registradas.':(desde&&hasta&&desde>hasta)?'La fecha «desde» es posterior a la fecha «hasta»: revisalas.':'No tenés reservas ni ventas que viajen en esas fechas.'}</div>`;
+    html+=`<div style="padding:16px;color:var(--muted);font-size:14px">${!_misFilas.length?'Todavía no tenés reservas ni ventas registradas.':(desde&&hasta&&desde>hasta)?'La fecha «desde» es posterior a la fecha «hasta»: revisalas.':temporada?'No tenés reservas ni ventas de esa temporada que viajen en esas fechas.':'No tenés reservas ni ventas que viajen en esas fechas.'}</div>`;
   } else {
     html+=`<div class="table-wrap"><table><thead><tr><th>Cupo</th><th>Destino</th><th>Fecha de viaje</th><th>Pasajero</th><th>Status</th><th title="El precio del cupo cuando reservaste. Si Aéreos lo cambia después, tu reserva queda con este.">Precio</th><th>Falta para cerrar</th><th>Vence</th><th>Fecha de reserva</th><th></th></tr></thead><tbody>`;
     lista.forEach(f=>{
