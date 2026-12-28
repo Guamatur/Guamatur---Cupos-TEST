@@ -2582,6 +2582,12 @@ async function cargarControlDocs(){
  * El botón de cada FICHA: abre Documentos con el cupo, «La ficha ya está creada» y el número puestos. El vendedor sólo arrastra
  * las fotos de esa familia. Sin ficha (o con una que no es un número) no hay botón: queda el del cupo.
  */
+// «3 de 10 cargados»: la ficha a medio cargar (los documentos llegan de a tandas y el control esconde los que ya están).
+function _docAvanceFicha(ficha,todas){
+  const num=_docFicha(ficha);if(!num)return '';
+  const f=todas.filter(x=>_docFicha(x.ficha)===num),con=f.filter(x=>x.doc).length;
+  return con&&con<f.length?`<div style="font-size:11px;color:var(--muted);white-space:nowrap">${con} de ${f.length} cargados</div>`:'';
+}
 function _docBotonFicha(vueloId,ficha,filas){
   const num=String(ficha==null?'':ficha).trim();
   if(!CONFIG.DOCUMENTOS_URL||!/^\d{1,12}$/.test(num))return '';
@@ -2638,7 +2644,7 @@ function pintarControlDocs(){
       mostrar.forEach(f=>{const k=_docFicha(f.ficha)||f.id;if(!grupos.has(k))grupos.set(k,[]);grupos.get(k).push(f);});
       [...grupos.values()].forEach(g=>g.forEach((f,i)=>{
         const boton=i?'':_docBotonFicha(id,f.ficha,g);
-        const fichaCell=i?'':`<td${g.length>1?` rowspan="${g.length}"`:''} class="ctrl-docs-ficha"><div>${esc(f.ficha||'—')}</div>${boton}</td>`;
+        const fichaCell=i?'':`<td${g.length>1?` rowspan="${g.length}"`:''} class="ctrl-docs-ficha"><div>${esc(f.ficha||'—')}</div>${_docAvanceFicha(f.ficha,todas)}${boton}</td>`;
         const nom=`${esc(f.apellido||'')} ${esc(f.nombre||'')}`.trim()||'<span style="color:var(--muted)">(sin nombre)</span>';
         let docCell;
         if(f.estado==='falta') docCell='<span class="badge badge-red">Falta</span>';
