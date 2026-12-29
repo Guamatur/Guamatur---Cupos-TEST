@@ -1235,7 +1235,7 @@ const sb=supabase.createClient(CONFIG.SUPABASE_URL,CONFIG.SUPABASE_ANON_KEY,{
 // ⚠️ Una sola versión por cadena y CORTA: el detalle va al CHANGELOG.md, no acá. Nacho ve este texto
 // completo en el encabezado (el resto ve solo el "bNN") y si es largo se desborda; además `APP_VERSION_CORTA`
 // saca el número con un match, así que dos "bNN" en la misma cadena confunden cuál es la versión.
-const APP_VERSION='Fase 2 · 2026-12-28 (b147-TEST · ranking de vendedores por fecha)';
+const APP_VERSION='Fase 2 · 2026-12-28 (b147-TEST · un solo ranking, con fechas)';
 // Columnas de 'vuelos' legibles por cualquier usuario. EXCLUYE precio_neto: se lee por RPC (admin_get_precio_neto de a un cupo, netos_temporada para el listado), gateadas por es_usuario_habilitado (b141: admin, Operaciones y vendedores; no el Travel Partner). No usar select('*') sobre vuelos: la columna precio_neto quedó revocada a authenticated.
 // ⚠️ Toda columna que se agregue acá necesita `grant select (col) to authenticated` en la base, si no
 // PostgREST tira 400 y se cae la pantalla entera (gotcha #6). `emitido` viene de la migración 2026-08-06.
@@ -2087,9 +2087,6 @@ async function cargarDashboard(){
 
   }
 
-  // Ranking de vendedores: lo ven todos
-  html+=`<div class="section-title" style="margin-bottom:12px">Ranking de vendedores</div>${tablaRanking(ranking)}`;
-
   // Cancelaciones y reducciones (solo admin): acciones del admin contra la aerolínea (cupo/reducción).
   // Las cancelaciones de RESERVA (del vendedor) van por otro canal y NO se muestran acá (b72).
   if(esAdminDash){
@@ -2111,29 +2108,29 @@ async function cargarDashboard(){
     }
   }
 
-  // Movimiento por período (pedido equipo admin, ago-2026: "a veces queremos saber qué vendimos en la
-  // última semana"). Sale del LOG DE NEGOCIO, que es el único lugar con la fecha de cada hecho: la tabla
-  // pasajeros no guarda fecha de venta, solo fecha_reserva. Se pinta en un div aparte para poder cambiar
-  // las fechas sin re-armar el dashboard entero.
+  // Ranking de vendedores: lo ven todos. El administrador, además, lo filtra por fecha de venta (b147, pedido de
+  // Rodrigo del 28-dic-2026): el mismo Desde/Hasta manda sobre el ranking y sobre el movimiento de abajo. Sin
+  // fechas, el ranking es el de toda la temporada. Las fechas salen del LOG DE NEGOCIO, que es el único lugar con
+  // la fecha de cada hecho (la tabla pasajeros guarda fecha_reserva, no la de venta) y sólo lo leen admin y Operaciones.
+  html+=`<div class="section-title" style="margin-bottom:12px">Ranking de vendedores</div>`;
   if(esAdminDash){
-    html+=`<div class="section-title" style="margin-bottom:12px">Movimiento por período</div>
-    <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:12px;display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
-      <div><label class="form-label">Desde</label><input type="date" class="form-input" id="mov-desde" style="width:165px"/></div>
-      <div><label class="form-label">Hasta</label><input type="date" class="form-input" id="mov-hasta" style="width:165px"/></div>
+    html+=`<div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:12px;display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
+      <div><label class="form-label">Vendido desde</label><input type="date" class="form-input" id="mov-desde" style="width:165px" value="${_movPeriodo?_movPeriodo.desde:''}"/></div>
+      <div><label class="form-label">Hasta</label><input type="date" class="form-input" id="mov-hasta" style="width:165px" value="${_movPeriodo?_movPeriodo.hasta:''}"/></div>
       <button class="btn btn-primary" onclick="cargarMovimiento()">Ver</button>
       <button class="btn-sm" onclick="movRango(7)">Últimos 7 días</button>
       <button class="btn-sm" onclick="movRango(30)">Últimos 30</button>
-      <button class="btn btn-excel" onclick="exportarMovimiento()">⬇ Excel</button>
+      <button class="btn-sm" onclick="movSinFechas()">Todas las fechas</button>
     </div>
+    <div id="ranking-resultado"></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin:20px 0 12px"><div class="section-title">Movimiento del período</div><button class="btn btn-excel" onclick="exportarMovimiento()">⬇ Excel</button></div>
     <div id="mov-resultado"></div>`;
-  }
+  } else html+=tablaRanking(ranking);
 
   cont.innerHTML=html;
-  // Arranca mostrando la última semana; al cambiar de temporada se conserva el período elegido.
-  if(esAdminDash&&document.getElementById('mov-desde')){
-    _movTemporada=dashFiltro==='todos'?null:{nombre:tempNombre[dashFiltro]||'',vuelos:vueloIds};
-    if(_movPeriodo){document.getElementById('mov-desde').value=_movPeriodo.desde;document.getElementById('mov-hasta').value=_movPeriodo.hasta;cargarMovimiento();}
-    else movRango(7);
+  if(esAdminDash){
+    _rankTemporada={ranking,nombre:dashFiltro==='todos'?'':(tempNombre[dashFiltro]||''),vuelos:dashFiltro==='todos'?null:vueloIds};
+    cargarMovimiento();  // con el período que ya estaba elegido, si lo había
   }
 }
 function setDashFiltro(f){dashFiltro=f;cargarDashboard()}
@@ -2144,7 +2141,7 @@ function setDashFiltro(f){dashFiltro=f;cargarDashboard()}
 // `venta` sí es una fila por lugar. Contar filas daría de menos en reservas y cancelaciones.
 const MOV_ACCIONES=['reserva','venta','vencimiento_auto','cancelar_reserva','eliminar_reserva'];
 const MOV_LABEL={reserva:'Reserva',venta:'Venta',vencimiento_auto:'Venció sola',cancelar_reserva:'Cancelada',eliminar_reserva:'Liberada'};
-let _movFilas=[],_movPeriodo=null,_movTemporada=null,_movPedido=0;
+let _movFilas=[],_movPeriodo=null,_rankTemporada=null,_movPedido=0;
 function _movCant(l){
   const d=l.detalle||{};
   if(l.accion==='reserva') return Number(d.cantidad)||1;
@@ -2166,21 +2163,36 @@ async function rankingDelPeriodo(ini,fin){
   const ultima=new Map();
   ventas.forEach(v=>{if(v.pasajero_id&&!ultima.has(v.pasajero_id)) ultima.set(v.pasajero_id,new Date(v.creado_en));});
   const tope=new Date(fin);
-  return {vendidos:pax.filter(p=>ultima.has(p.id)&&ultima.get(p.id)<=tope&&cuentaParaRanking(p)&&(!_movTemporada||_movTemporada.vuelos.has(p.vuelo_id)))};
+  return {vendidos:pax.filter(p=>ultima.has(p.id)&&ultima.get(p.id)<=tope&&cuentaParaRanking(p)&&(!_rankTemporada?.vuelos||_rankTemporada.vuelos.has(p.vuelo_id)))};
 }
 function movRango(dias){
-  const hoy=new Date(),desde=new Date(hoy.getTime()-(dias-1)*86400000);
-  const iso=d=>d.toISOString().slice(0,10);
+  // El día de hoy es el de Uruguay: con la hora UTC, después de las 21 h "hoy" ya era mañana.
+  const hoy=ahoraUY(),desde=new Date(hoy.getFullYear(),hoy.getMonth(),hoy.getDate()-(dias-1));
+  const iso=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
   const eD=document.getElementById('mov-desde'),eH=document.getElementById('mov-hasta');
   if(!eD||!eH) return;
   eD.value=iso(desde);eH.value=iso(hoy);
   cargarMovimiento();
 }
+function movSinFechas(){
+  ['mov-desde','mov-hasta'].forEach(id=>{const e=document.getElementById(id);if(e)e.value='';});
+  cargarMovimiento();
+}
 async function cargarMovimiento(){
-  const cont=document.getElementById('mov-resultado');if(!cont)return;
+  const cont=document.getElementById('mov-resultado'),contRank=document.getElementById('ranking-resultado');if(!cont||!contRank)return;
   const desde=document.getElementById('mov-desde')?.value||'',hasta=document.getElementById('mov-hasta')?.value||'';
-  if(!desde||!hasta){cont.innerHTML='<div class="loading">Elegí un período</div>';return;}
-  cont.innerHTML='<div class="loading"><div class="spinner"></div>Cargando...</div>';
+  const donde=_rankTemporada?.nombre?`en cupos de ${esc(_rankTemporada.nombre)}`:'en todas las temporadas';
+  const pintarRank=(ranking,texto)=>{contRank.innerHTML=`<div style="font-size:12px;color:var(--muted);margin-bottom:12px">${texto}</div>${tablaRanking(ranking)}`;};
+  const lugares=ranking=>{const n=ranking.reduce((a,r)=>a+r[1],0);return `${n} ${n===1?'lugar vendido':'lugares vendidos'}`;};
+  if(!desde&&!hasta){
+    _movPedido++;_movPeriodo=null;_movFilas=[];
+    const r=_rankTemporada?.ranking||[];
+    pintarRank(r,`${lugares(r)} ${donde}, de todas las fechas.`);
+    cont.innerHTML='<div class="loading">Elegí fechas arriba para ver qué se reservó, se vendió y se cayó en esos días.</div>';
+    return;
+  }
+  if(!desde||!hasta||desde>hasta){alert(desde&&hasta?'La fecha «desde» es posterior a la fecha «hasta».':'Completá las dos fechas, o tocá «Todas las fechas».');return;}
+  cont.innerHTML=contRank.innerHTML='<div class="loading"><div class="spinner"></div>Cargando...</div>';
   _movPeriodo={desde,hasta};
   const pedido=++_movPedido;  // si se toca otro período antes de que éste termine, manda el último
   const ini=`${desde}T00:00:00-03:00`,fin=`${hasta}T23:59:59.999-03:00`;
@@ -2190,6 +2202,12 @@ async function cargarMovimiento(){
     rankingDelPeriodo(ini,fin)
   ]);
   if(pedido!==_movPedido) return;
+  if(rk.error) contRank.innerHTML='<div class="loading" style="color:var(--red)">No se pudo armar el ranking de esas fechas. Tocá «Ver» de nuevo.</div>';
+  else {
+    const r=armarRanking(rk.vendidos),otros=rk.vendidos.length-r.reduce((a,x)=>a+x[1],0);
+    pintarRank(r,`${lugares(r)} ${donde}, entre el ${formatFecha(desde)} y el ${formatFecha(hasta)}. Cuenta la fecha de la venta y sólo lo que hoy sigue vendido.${otros?` Hay ${otros} más a nombre de personas que hoy no son vendedores activos.`:''}`
+      +(desde<'2026-07-15'?'<div style="color:var(--yellow);margin-top:6px">⚠ Las ventas se registran con fecha desde el 15/07/2026: las anteriores no están contadas.</div>':''));
+  }
   if(error){cont.innerHTML='<div class="loading" style="color:var(--red)">Error al cargar el movimiento</div>';console.error('[Movimiento]',error);return;}
   _movFilas=data||[];
   const suma=acc=>_movFilas.filter(l=>acc.includes(l.accion)).reduce((t,l)=>t+_movCant(l),0);
@@ -2208,12 +2226,6 @@ async function cargarMovimiento(){
   if(!_movFilas.length){
     html+='<div class="loading">Sin movimiento en el período</div>';cont.innerHTML=html;return;
   }
-  // b147 (pedido de Rodrigo, 28-dic-2026): el ranking de arriba es por temporada; éste sigue el Desde/Hasta.
-  const rank=armarRanking(rk.vendidos),nRank=rank.reduce((n,r)=>n+r[1],0),otros=rk.vendidos.length-nRank;
-  html+=`<div class="section-title" style="margin-bottom:4px">Ranking de vendedores del período</div>`;
-  html+=rk.error?'<div class="loading" style="color:var(--red)">No se pudo armar el ranking del período. Tocá «Ver» de nuevo.</div>'
-    :`<div style="font-size:12px;color:var(--muted);margin-bottom:12px">${nRank} ${nRank===1?'lugar vendido':'lugares vendidos'} entre el ${formatFecha(desde)} y el ${formatFecha(hasta)}${_movTemporada?` en cupos de ${esc(_movTemporada.nombre)}`:', en todas las temporadas'}. Cuenta la fecha de la venta y sólo lo que hoy sigue vendido.${otros?` Hay ${otros} más a nombre de personas que hoy no son vendedores activos.`:''}</div>${tablaRanking(rank)}`;
-  html+=`<div class="section-title" style="margin:16px 0 12px">Detalle de movimientos</div>`;
   html+=`<div class="table-wrap"><table class="sortable"><thead><tr><th>Fecha</th><th>Qué pasó</th><th>Lugares</th><th>Usuario</th><th>Detalle</th></tr></thead><tbody>`;
   _movFilas.forEach(l=>{
     const d=l.detalle||{};
