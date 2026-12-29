@@ -1235,7 +1235,7 @@ const sb=supabase.createClient(CONFIG.SUPABASE_URL,CONFIG.SUPABASE_ANON_KEY,{
 // ⚠️ Una sola versión por cadena y CORTA: el detalle va al CHANGELOG.md, no acá. Nacho ve este texto
 // completo en el encabezado (el resto ve solo el "bNN") y si es largo se desborda; además `APP_VERSION_CORTA`
 // saca el número con un match, así que dos "bNN" en la misma cadena confunden cuál es la versión.
-const APP_VERSION='Fase 2 · 2026-12-28 (b147-TEST · un solo ranking, con fechas)';
+const APP_VERSION='Fase 2 · 2026-12-28 (b148-TEST · cédulas vitalicias: «Sin vencimiento»)';
 // Columnas de 'vuelos' legibles por cualquier usuario. EXCLUYE precio_neto: se lee por RPC (admin_get_precio_neto de a un cupo, netos_temporada para el listado), gateadas por es_usuario_habilitado (b141: admin, Operaciones y vendedores; no el Travel Partner). No usar select('*') sobre vuelos: la columna precio_neto quedó revocada a authenticated.
 // ⚠️ Toda columna que se agregue acá necesita `grant select (col) to authenticated` en la base, si no
 // PostgREST tira 400 y se cae la pantalla entera (gotcha #6). `emitido` viene de la migración 2026-08-06.
@@ -2712,6 +2712,8 @@ function pintarControlDocs(){
         else if(f.estado==='otro') docCell=`<span class="badge badge-orange">Con otro nombre</span><div style="font-size:11px;color:var(--muted);margin-top:3px">En la ficha hay: ${f.otros.map(x=>`${esc(x.apellido||'')} ${esc(x.nombre||'')}`.trim()).join(' · ')}</div>`;
         else docCell=`<span class="badge badge-green">✓ ${_docTipo(f.doc.tipo_documento)}</span>${f.igual?'':`<div style="font-size:11px;color:var(--muted);margin-top:3px">En el documento: ${esc(f.doc.apellido||'')} ${esc(f.doc.nombre||'')}</div>`}`;
         const vencCell=!f.doc?'<span style="color:var(--muted)">—</span>'
+          // b148: el documento dice «Sin vencimiento» (cédulas de personas mayores) ≠ vencimiento que no se leyó («sin dato»).
+          :f.doc.sin_vencimiento&&!f.doc.vencimiento?'Sin vencimiento<div style="font-size:11px;color:var(--muted)">Lo dice el documento: es vitalicio</div>'
           :!f.doc.vencimiento?'<span style="color:var(--muted)">sin dato</span>'
           :`${formatFecha(f.doc.vencimiento)}${f.venc?`<div style="font-size:11px;font-weight:600;color:${f.venc.rojo?'var(--red)':'var(--yellow)'}">⚠ ${f.venc.texto}</div>`:''}`;
         html+=`<tr><td>${nom}${f.bebe?' <span class="badge badge-l">bebé</span>':''}</td>${fichaCell}<td>${esc(f.vendedor||'—')}</td><td>${docCell}</td><td title="${f.edad?'A la fecha de ida':'Sin fecha de nacimiento: aparece al subir el documento'}">${_docEdadTexto(f.edad)}</td><td>${vencCell}</td></tr>`;
