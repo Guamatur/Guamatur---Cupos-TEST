@@ -1235,7 +1235,7 @@ const sb=supabase.createClient(CONFIG.SUPABASE_URL,CONFIG.SUPABASE_ANON_KEY,{
 // ⚠️ Una sola versión por cadena y CORTA: el detalle va al CHANGELOG.md, no acá. Nacho ve este texto
 // completo en el encabezado (el resto ve solo el "bNN") y si es largo se desborda; además `APP_VERSION_CORTA`
 // saca el número con un match, así que dos "bNN" en la misma cadena confunden cuál es la versión.
-const APP_VERSION='Fase 2 · 2026-12-27 (b146-TEST · control de documentos: botón «Subir» en cada ficha, que abre Documentos con el cupo y la ficha puestos. Incluye b142 a b145.)';
+const APP_VERSION='Fase 2 · 2026-12-28 (b147-TEST · ranking de vendedores por fecha)';
 // Columnas de 'vuelos' legibles por cualquier usuario. EXCLUYE precio_neto: se lee por RPC (admin_get_precio_neto de a un cupo, netos_temporada para el listado), gateadas por es_usuario_habilitado (b141: admin, Operaciones y vendedores; no el Travel Partner). No usar select('*') sobre vuelos: la columna precio_neto quedó revocada a authenticated.
 // ⚠️ Toda columna que se agregue acá necesita `grant select (col) to authenticated` en la base, si no
 // PostgREST tira 400 y se cae la pantalla entera (gotcha #6). `emitido` viene de la migración 2026-08-06.
@@ -1970,6 +1970,48 @@ function toggleInfantFields(){
 const alertaOrden={DISPONIBLE:0,POCOS:1,ULTIMOS:2,COMPLETO:3,CANCELADO:4};
 
 
+// La base entrega como máximo 1.000 filas por consulta, sin avisar que cortó: lo que puede pasar de ahí se pide
+// por páginas (b147). `armar` devuelve la consulta ya ordenada; si una página falla, se devuelve el error.
+async function traerDeAPaginas(armar){
+  const filas=[];
+  for(let desde=0;;desde+=1000){
+    const {data,error}=await armar().range(desde,desde+999);
+    if(error) return {data:null,error};
+    filas.push(...(data||[]));
+    if((data||[]).length<1000) return {data:filas,error:null};
+  }
+}
+function traerPasajerosRanking(){
+  return traerDeAPaginas(()=>sb.from('pasajeros').select('id,status,vendedor,vuelo_id,fecha_reserva,cancelado,lugares(reducido,es_espera)').order('id'));
+}
+// Lugar vendido que cuenta para el ranking: vivo y sin reducidos ni espera, para que coincida con el KPI "Vendidos".
+function cuentaParaRanking(p){
+  if(p.status!=='V'||!p.vendedor||p.cancelado) return false;
+  const lug=Array.isArray(p.lugares)?p.lugares[0]:p.lugares;
+  return !lug||(!lug.reducido&&!lug.es_espera);
+}
+// [[vendedor, lugares vendidos]] de mayor a menor. Solo VENDEDORES: excluye los nombres que mapean a un usuario
+// de rol NO-vendedor (admin/operaciones/…) o a un vendedor INACTIVO. Los nombres SIN match en usuarios (posible
+// venta real con el nombre tipeado distinto) se CONSERVAN para no ocultar ventas. Los activos sin ventas van con 0.
+// Una persona puede tener dos usuarios (el mail viejo dado de baja y el nuevo): alcanza con que uno sea vendedor activo.
+function armarRanking(vendidos){
+  const conocidos=new Set(),activos=new Set();
+  (vendedores||[]).forEach(v=>{if(!v||!v.nombre)return;conocidos.add(v.nombre);if(v.rol==='vendedor'&&v.activo!==false)activos.add(v.nombre);});
+  const excluido=nom=>conocidos.has(nom)&&!activos.has(nom);
+  const rankMap={};
+  vendidos.forEach(p=>{rankMap[p.vendedor]=(rankMap[p.vendedor]||0)+1;});
+  const ranking=Object.entries(rankMap).filter(([nom])=>!excluido(nom)).sort((a,b)=>b[1]-a[1]);
+  activos.forEach(nom=>{if(!rankMap[nom]) ranking.push([nom,0]);});
+  return ranking;
+}
+function tablaRanking(ranking){
+  let html=`<div class="table-wrap"><table class="sortable"><thead><tr><th>#</th><th>Vendedor</th><th>Lugares vendidos</th></tr></thead><tbody>`;
+  ranking.forEach(([nombre,cant],i)=>{
+    html+=`<tr><td style="color:var(--muted);font-family:'DM Mono',monospace">${i+1}</td><td>${esc(nombre)}</td><td><span style="font-family:'DM Mono',monospace;font-weight:600;color:${cant>0?'var(--green)':'var(--muted)'}">${cant}</span></td></tr>`;
+  });
+  return html+'</tbody></table></div>';
+}
+
 async function cargarDashboard(){
   const cont=document.getElementById('dashboard-content');
   cont.innerHTML='<div class="loading"><div class="spinner"></div>Cargando...</div>';
@@ -1978,7 +2020,7 @@ async function cargarDashboard(){
   const [{data:temps},{data:vuelos},{data:pasajerosDash},{data:cancelsDash}]=await Promise.all([
     sb.from('temporadas').select('*').order('creado_en',{ascending:false}),
     sb.from('vista_vuelos').select('*'),
-    sb.from('pasajeros').select('status,vendedor,vuelo_id,fecha_reserva,cancelado,lugares(reducido,es_espera)'),
+    traerPasajerosRanking(),
     sb.from('cancelaciones').select('penalidad_usd,recupero_usd,vuelo_id,usuario,fecha,tipo,cantidad')
   ]);
   if(!vuelos){cont.innerHTML='<div class="loading" style="color:var(--red)">Error</div>';return;}
@@ -1999,24 +2041,8 @@ async function cargarDashboard(){
   // #4: primero los cupos CON lugares libres (ordenados por fecha de salida); los completos/cancelados (0 libres) al fondo
   filas.sort((a,b)=>(a.libres>0?0:1)-(b.libres>0?0:1)||String(a.fecha||'9999-99-99').localeCompare(String(b.fecha||'9999-99-99')));
 
-  // Solo VENDEDORES en el ranking/listados por persona: excluir los nombres que mapean a un usuario
-  // de rol NO-vendedor (admin/operaciones/…) o a un vendedor INACTIVO. Los nombres SIN match en
-  // usuarios (posible venta real con el nombre tipeado distinto) se CONSERVAN para no ocultar ventas.
-  const _userByName={};(vendedores||[]).forEach(v=>{if(v&&v.nombre)_userByName[v.nombre]=v;});
-  const excluidoDeRanking=(nom)=>{const u=_userByName[nom];return !!(u&&(u.rol!=='vendedor'||u.activo===false));};
   // Ranking vendedores
-  const rankMap={};
-  (pasajerosDash||[]).filter(p=>{
-    if(!vueloIds.has(p.vuelo_id)||p.status!=='V'||!p.vendedor||p.cancelado) return false;
-    // Excluir lugares reducidos / de espera para que coincida con el KPI "Vendidos"
-    const lug=Array.isArray(p.lugares)?p.lugares[0]:p.lugares;
-    return !lug||(!lug.reducido&&!lug.es_espera);
-  }).forEach(p=>{
-    rankMap[p.vendedor]=(rankMap[p.vendedor]||0)+1;
-  });
-  const ranking=Object.entries(rankMap).filter(([nom])=>!excluidoDeRanking(nom)).sort((a,b)=>b[1]-a[1]);
-  // Agregar vendedores ACTIVOS con 0 ventas (no admin/operaciones/inactivos)
-  vendedores.forEach(v=>{if(v.rol==='vendedor'&&v.activo!==false&&!rankMap[v.nombre]) ranking.push([v.nombre,0]);});
+  const ranking=armarRanking((pasajerosDash||[]).filter(p=>vueloIds.has(p.vuelo_id)&&cuentaParaRanking(p)));
 
   // Cancelaciones y reducciones (acciones del admin contra la aerolínea; se diferencian por tipo — #7).
   // Las liberaciones de reservas de un vendedor no tienen penalidad y no escriben en cancelaciones.
@@ -2062,12 +2088,7 @@ async function cargarDashboard(){
   }
 
   // Ranking de vendedores: lo ven todos
-  html+=`<div class="section-title" style="margin-bottom:12px">Ranking de vendedores</div>
-  <div class="table-wrap"><table class="sortable"><thead><tr><th>#</th><th>Vendedor</th><th>Lugares vendidos</th></tr></thead><tbody>`;
-  ranking.forEach(([nombre,cant],i)=>{
-    html+=`<tr><td style="color:var(--muted);font-family:'DM Mono',monospace">${i+1}</td><td>${esc(nombre)}</td><td><span style="font-family:'DM Mono',monospace;font-weight:600;color:${cant>0?'var(--green)':'var(--muted)'}">${cant}</span></td></tr>`;
-  });
-  html+='</tbody></table></div>';
+  html+=`<div class="section-title" style="margin-bottom:12px">Ranking de vendedores</div>${tablaRanking(ranking)}`;
 
   // Cancelaciones y reducciones (solo admin): acciones del admin contra la aerolínea (cupo/reducción).
   // Las cancelaciones de RESERVA (del vendedor) van por otro canal y NO se muestran acá (b72).
@@ -2108,7 +2129,12 @@ async function cargarDashboard(){
   }
 
   cont.innerHTML=html;
-  if(esAdminDash&&document.getElementById('mov-desde')) movRango(7);  // arranca mostrando la última semana
+  // Arranca mostrando la última semana; al cambiar de temporada se conserva el período elegido.
+  if(esAdminDash&&document.getElementById('mov-desde')){
+    _movTemporada=dashFiltro==='todos'?null:{nombre:tempNombre[dashFiltro]||'',vuelos:vueloIds};
+    if(_movPeriodo){document.getElementById('mov-desde').value=_movPeriodo.desde;document.getElementById('mov-hasta').value=_movPeriodo.hasta;cargarMovimiento();}
+    else movRango(7);
+  }
 }
 function setDashFiltro(f){dashFiltro=f;cargarDashboard()}
 
@@ -2118,7 +2144,7 @@ function setDashFiltro(f){dashFiltro=f;cargarDashboard()}
 // `venta` sí es una fila por lugar. Contar filas daría de menos en reservas y cancelaciones.
 const MOV_ACCIONES=['reserva','venta','vencimiento_auto','cancelar_reserva','eliminar_reserva'];
 const MOV_LABEL={reserva:'Reserva',venta:'Venta',vencimiento_auto:'Venció sola',cancelar_reserva:'Cancelada',eliminar_reserva:'Liberada'};
-let _movFilas=[];
+let _movFilas=[],_movPeriodo=null,_movTemporada=null,_movPedido=0;
 function _movCant(l){
   const d=l.detalle||{};
   if(l.accion==='reserva') return Number(d.cantidad)||1;
@@ -2126,6 +2152,21 @@ function _movCant(l){
   if(l.accion==='cancelar_reserva') return Array.isArray(d.lugares)?d.lugares.length:1;
   if(l.accion==='eliminar_reserva') return Number(d.liberadas)||(Array.isArray(d.lugares)?d.lugares.length:1);
   return 1;  // venta: una fila = un lugar
+}
+// Lugares vendidos entre dos momentos y que hoy siguen vendidos, a nombre de quien los tiene hoy. Las ventas se
+// piden desde `ini` hasta AHORA: si un lugar se liberó y se volvió a vender, vale sólo la última venta (si no,
+// la venta vieja se le contaría al vendedor nuevo). Respeta la temporada elegida arriba.
+async function rankingDelPeriodo(ini,fin){
+  const [{data:ventas,error:e1},{data:pax,error:e2}]=await Promise.all([
+    traerDeAPaginas(()=>sb.from('log_actividad').select('creado_en,pasajero_id:detalle->>pasajero_id').eq('accion','venta')
+      .gte('creado_en',ini).order('creado_en',{ascending:false}).order('id')),
+    traerPasajerosRanking()
+  ]);
+  if(e1||e2){console.error('[Ranking del período]',e1||e2);return {error:e1||e2,vendidos:[]};}
+  const ultima=new Map();
+  ventas.forEach(v=>{if(v.pasajero_id&&!ultima.has(v.pasajero_id)) ultima.set(v.pasajero_id,new Date(v.creado_en));});
+  const tope=new Date(fin);
+  return {vendidos:pax.filter(p=>ultima.has(p.id)&&ultima.get(p.id)<=tope&&cuentaParaRanking(p)&&(!_movTemporada||_movTemporada.vuelos.has(p.vuelo_id)))};
 }
 function movRango(dias){
   const hoy=new Date(),desde=new Date(hoy.getTime()-(dias-1)*86400000);
@@ -2140,10 +2181,15 @@ async function cargarMovimiento(){
   const desde=document.getElementById('mov-desde')?.value||'',hasta=document.getElementById('mov-hasta')?.value||'';
   if(!desde||!hasta){cont.innerHTML='<div class="loading">Elegí un período</div>';return;}
   cont.innerHTML='<div class="loading"><div class="spinner"></div>Cargando...</div>';
-  const {data,error}=await sb.from('log_actividad').select('*')
-    .in('accion',MOV_ACCIONES)
-    .gte('creado_en',`${desde}T00:00:00-03:00`).lte('creado_en',`${hasta}T23:59:59-03:00`)
-    .order('creado_en',{ascending:false}).limit(3000);
+  _movPeriodo={desde,hasta};
+  const pedido=++_movPedido;  // si se toca otro período antes de que éste termine, manda el último
+  const ini=`${desde}T00:00:00-03:00`,fin=`${hasta}T23:59:59.999-03:00`;
+  const [{data,error},rk]=await Promise.all([
+    traerDeAPaginas(()=>sb.from('log_actividad').select('*').in('accion',MOV_ACCIONES)
+      .gte('creado_en',ini).lte('creado_en',fin).order('creado_en',{ascending:false}).order('id')),
+    rankingDelPeriodo(ini,fin)
+  ]);
+  if(pedido!==_movPedido) return;
   if(error){cont.innerHTML='<div class="loading" style="color:var(--red)">Error al cargar el movimiento</div>';console.error('[Movimiento]',error);return;}
   _movFilas=data||[];
   const suma=acc=>_movFilas.filter(l=>acc.includes(l.accion)).reduce((t,l)=>t+_movCant(l),0);
@@ -2159,12 +2205,15 @@ async function cargarMovimiento(){
   if(desde<'2026-07-15'){
     html+=`<div style="font-size:11px;color:var(--yellow);margin:-8px 0 12px">⚠ El período empieza antes del 15/07/2026, que es cuando el sistema arrancó a registrar las ventas. Los "Vendidos" de los días anteriores a esa fecha no están: el número real es mayor.</div>`;
   }
-  if(_movFilas.length>=3000){
-    html+=`<div style="font-size:11px;color:var(--yellow);margin:-8px 0 12px">⚠ El período trajo el máximo de 3.000 movimientos: puede haber más que no se están mostrando. Achicá el rango.</div>`;
-  }
   if(!_movFilas.length){
     html+='<div class="loading">Sin movimiento en el período</div>';cont.innerHTML=html;return;
   }
+  // b147 (pedido de Rodrigo, 28-dic-2026): el ranking de arriba es por temporada; éste sigue el Desde/Hasta.
+  const rank=armarRanking(rk.vendidos),nRank=rank.reduce((n,r)=>n+r[1],0),otros=rk.vendidos.length-nRank;
+  html+=`<div class="section-title" style="margin-bottom:4px">Ranking de vendedores del período</div>`;
+  html+=rk.error?'<div class="loading" style="color:var(--red)">No se pudo armar el ranking del período. Tocá «Ver» de nuevo.</div>'
+    :`<div style="font-size:12px;color:var(--muted);margin-bottom:12px">${nRank} ${nRank===1?'lugar vendido':'lugares vendidos'} entre el ${formatFecha(desde)} y el ${formatFecha(hasta)}${_movTemporada?` en cupos de ${esc(_movTemporada.nombre)}`:', en todas las temporadas'}. Cuenta la fecha de la venta y sólo lo que hoy sigue vendido.${otros?` Hay ${otros} más a nombre de personas que hoy no son vendedores activos.`:''}</div>${tablaRanking(rank)}`;
+  html+=`<div class="section-title" style="margin:16px 0 12px">Detalle de movimientos</div>`;
   html+=`<div class="table-wrap"><table class="sortable"><thead><tr><th>Fecha</th><th>Qué pasó</th><th>Lugares</th><th>Usuario</th><th>Detalle</th></tr></thead><tbody>`;
   _movFilas.forEach(l=>{
     const d=l.detalle||{};
