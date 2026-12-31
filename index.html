@@ -654,6 +654,16 @@
   </div>
 </div>
 
+<!-- MODAL OK AL VENCIMIENTO DE UN DOCUMENTO (b149, solo admin; dos pasos) -->
+<div id="modal-ok-venc" class="modal-overlay" style="display:none">
+  <div class="modal" style="max-width:460px">
+    <div class="modal-title" id="modal-ok-venc-titulo"></div>
+    <div id="modal-ok-venc-alert"></div>
+    <div id="modal-ok-venc-cuerpo"></div>
+    <div class="modal-actions" id="modal-ok-venc-botones"></div>
+  </div>
+</div>
+
 <!-- MODAL CREAR / EDITAR ACCIÓN COMERCIAL (b82, solo admin) -->
 <div id="modal-accion" class="modal-overlay" style="display:none">
   <div class="modal" style="max-width:460px">
@@ -1235,7 +1245,7 @@ const sb=supabase.createClient(CONFIG.SUPABASE_URL,CONFIG.SUPABASE_ANON_KEY,{
 // ⚠️ Una sola versión por cadena y CORTA: el detalle va al CHANGELOG.md, no acá. Nacho ve este texto
 // completo en el encabezado (el resto ve solo el "bNN") y si es largo se desborda; además `APP_VERSION_CORTA`
 // saca el número con un match, así que dos "bNN" en la misma cadena confunden cuál es la versión.
-const APP_VERSION='Fase 2 · 2026-12-28 (b148-TEST · cédulas vitalicias: «Sin vencimiento»)';
+const APP_VERSION='Fase 2 · 2026-12-30 (b149-TEST · Documentos: OK de un administrador a un vencimiento.)';
 // Columnas de 'vuelos' legibles por cualquier usuario. EXCLUYE precio_neto: se lee por RPC (admin_get_precio_neto de a un cupo, netos_temporada para el listado), gateadas por es_usuario_habilitado (b141: admin, Operaciones y vendedores; no el Travel Partner). No usar select('*') sobre vuelos: la columna precio_neto quedó revocada a authenticated.
 // ⚠️ Toda columna que se agregue acá necesita `grant select (col) to authenticated` en la base, si no
 // PostgREST tira 400 y se cae la pantalla entera (gotcha #6). `emitido` viene de la migración 2026-08-06.
@@ -2544,7 +2554,7 @@ function armarControlDocs(d){
   const hoy=ahoraUY();hoy.setHours(0,0,0,0);
   const vuelos=new Map((d.vuelos||[]).map(v=>[v.id,v]));
   const docs=(d.documentos||[]).map((x,i)=>({...x,_i:i,_pal:_docPalabras(`${x.apellido||''} ${x.nombre||''}`),_usado:false}));
-  const filas=(d.vendidos||[]).map(p=>({...p,_pal:_docPalabras(`${p.apellido||''} ${p.nombre||''}`),doc:null,igual:false}));
+  const filas=(d.vendidos||[]).map(p=>({...p,_pal:_docPalabras(`${p.apellido||''} ${p.nombre||''}`),doc:null,igual:false,okVenc:null}));
   const misma=(a,b)=>a.length>0&&a.length===b.length&&[...a].sort().join(' ')===[...b].sort().join(' ');
   const contenido=(a,b)=>{const [ch,gr]=a.length<=b.length?[a,b]:[b,a];return ch.length>=2&&ch.every(w=>gr.includes(w));};
   // Mismo cupo y misma ficha (sin los ceros de adelante). Si de un lado no hay ficha, alcanza con el cupo.
@@ -2555,7 +2565,10 @@ function armarControlDocs(d){
       const c=candidatos(f).filter(x=>(regla===misma||!x._usado)&&regla(f._pal,x._pal));
       if(!c.length)return;
       c.sort((a,b)=>String(b.creado_en||'').localeCompare(String(a.creado_en||''))); // la copia más nueva manda
-      f.doc=c[0];f.igual=regla===misma;c.forEach(x=>{x._usado=true;});
+      f.doc=c[0];f.igual=regla===misma;
+      // b149: el OK vale para ESE vencimiento (también si el mismo documento se subió dos veces). Otro vencimiento = vuelve el aviso.
+      f.okVenc=c.find(x=>x.venc_ok_fecha&&x.venc_ok_fecha===f.doc.vencimiento)||null;
+      c.forEach(x=>{x._usado=true;});
     });
   }
   filas.forEach(f=>{
@@ -2570,7 +2583,9 @@ function armarControlDocs(d){
     const limite=vuelta?new Date(vuelta.getFullYear(),vuelta.getMonth()+6,vuelta.getDate()):null;
     if(venc&&venc<hoy) f.venc={rojo:true,texto:'Vencido'};
     else if(venc&&ida&&venc<ida) f.venc={rojo:true,texto:'Vence antes del viaje'};
-    else if(venc&&limite&&venc<limite) f.venc={rojo:false,texto:'Vence antes de los 6 meses del regreso'};
+    else if(venc&&vuelta&&venc<vuelta) f.venc={rojo:true,texto:'Vence antes del regreso'};
+    else if(venc&&limite&&venc<limite&&!f.okVenc) f.venc={rojo:false,texto:'Vence antes de los 6 meses del regreso'};
+    if(!venc||!limite||venc>=limite||f.venc) f.okVenc=null; // el OK sólo se muestra donde sacó el aviso
     f.estado=f.venc?'vence':'ok';
   });
   const mostrados=new Set(filas.flatMap(f=>(f.otros||[]).map(x=>x._i)));
@@ -2657,6 +2672,59 @@ function _docBotonFicha(vueloId,ficha,filas){
   return `<a class="btn-sm" style="text-decoration:none;white-space:nowrap" href="${esc(CONFIG.DOCUMENTOS_URL)}?cupo=${encodeURIComponent(vueloId)}&ficha=${encodeURIComponent(num)}" target="_blank" rel="noopener" onclick="_ctrlDocsAbrio=Date.now()" title="Abre la app de Documentos lista para esta ficha: sólo falta arrastrar las fotos">📄 Subir${faltan?` (${faltan})`:' el nuevo'}</a>`;
 }
 
+// ── b149: OK al vencimiento (Nacho, 30-dic-2026; lo pidió Rodrigo por los viajes a Brasil) ──
+// Sólo un administrador saca el aviso amarillo «Vence antes de los 6 meses del regreso», con una advertencia y dos pasos.
+// Lo rojo (vencido, o vence antes del viaje o del regreso) no lleva botón. El candado real está en la base (admin_ok_vencimiento).
+function _docOkVencimiento(f){
+  const admin=rolEfectivo==='admin';
+  if(f.okVenc)return `<div style="font-size:11px;color:var(--muted)">✓ OK de ${esc(f.okVenc.venc_ok_por||'un administrador')}${f.okVenc.venc_ok_en?` · ${formatFechaHora(f.okVenc.venc_ok_en)}`:''}</div>${admin?`<button class="btn-sm" style="margin-top:4px" onclick="quitarOkVencimiento('${esc(f.id)}')">Quitar el OK</button>`:''}`;
+  if(!admin||!f.venc||f.venc.rojo||!f.doc.id)return '';
+  return `<button class="btn-sm" style="margin-top:4px" title="Sacar este aviso si el documento sirve para el destino" onclick="abrirOkVencimiento('${esc(f.id)}')">✓ Dar OK</button>`;
+}
+let _okVencFila=null;
+const _docFila=id=>(_ctrlDocsDatos?.filas||[]).find(x=>x.id===id);
+function abrirOkVencimiento(id){
+  const f=_docFila(id);if(!f||rolEfectivo!=='admin')return;
+  _okVencFila=f;pasoOkVencimiento(1);
+  document.getElementById('modal-ok-venc').style.display='flex';
+}
+function pasoOkVencimiento(paso){
+  const f=_okVencFila;if(!f)return;
+  const v=_ctrlDocsDatos.vuelos.get(f.vuelo_id)||{},nom=esc(`${f.apellido||''} ${f.nombre||''}`.trim()||'(sin nombre)');
+  const regreso=v.fecha_regreso||v.fecha,dias=Math.round((_docFecha(f.doc.vencimiento)-_docFecha(regreso))/864e5);
+  document.getElementById('modal-ok-venc-alert').innerHTML='';
+  document.getElementById('modal-ok-venc-titulo').textContent=paso===1?'⚠ Antes de dar el OK':'Confirmá el OK';
+  document.getElementById('modal-ok-venc-cuerpo').innerHTML=paso===1
+    ?`<div style="font-size:14px;line-height:1.7"><b>${nom}</b>${f.ficha?` · ficha ${esc(f.ficha)}`:''}<br>${esc(v.nombre||'')}<br>${_docTipo(f.doc.tipo_documento)}: vence el <b>${formatFecha(f.doc.vencimiento)}</b><br>Regreso: <b>${formatFecha(regreso)}</b> (el documento vence ${dias===0?'ese mismo día':dias===1?'1 día después':`${dias} días después`})</div>
+      <div style="background:rgba(255,204,0,0.08);border:1px solid rgba(255,204,0,0.35);border-radius:8px;padding:12px;font-size:13px;line-height:1.5;margin-top:14px"><b>Hay destinos que piden 6 meses de vigencia desde el regreso.</b> Si éste los pide, el pasajero puede quedar sin embarcar. Dale el OK sólo si confirmaste que el documento sirve para entrar.</div>`
+    :`<div style="font-size:14px;line-height:1.6">¿Confirmás que el documento de <b>${nom}</b>, que vence el <b>${formatFecha(f.doc.vencimiento)}</b>, sirve para este viaje?</div>
+      <div style="font-size:13px;color:var(--muted);line-height:1.5;margin-top:10px">El aviso desaparece para todos y queda registrado que el OK lo diste vos.</div>`;
+  document.getElementById('modal-ok-venc-botones').innerHTML=paso===1
+    ?`<button class="btn btn-outline" onclick="cerrarModal('modal-ok-venc')">Cancelar</button><button class="btn btn-warning" onclick="pasoOkVencimiento(2)">Entiendo, continuar</button>`
+    :`<button class="btn btn-outline" onclick="pasoOkVencimiento(1)">Volver</button><button class="btn btn-primary" id="btn-ok-venc" disabled onclick="confirmarOkVencimiento()">Sí, dar el OK</button>`;
+  // Medio segundo de espera: un doble clic en «continuar» no alcanza para confirmar.
+  if(paso===2)setTimeout(()=>{const b=document.getElementById('btn-ok-venc');if(b)b.disabled=false;},600);
+}
+async function _guardarOkVencimiento(copiaId,ok){
+  await asegurarTokenFresco();
+  const {error}=await sb.rpc('admin_ok_vencimiento',{p_copia_id:copiaId,p_ok:ok});
+  if(error)throw error;
+  const r=await traerControlDocs();
+  if(r.error)throw new Error('se guardó, pero no se pudo actualizar la pantalla: recargá la página');
+  pintarControlDocs();
+}
+async function confirmarOkVencimiento(){
+  const f=_okVencFila,b=document.getElementById('btn-ok-venc');if(!f||!b||b.disabled)return;
+  b.disabled=true;b.textContent='Guardando...';
+  try{await _guardarOkVencimiento(f.doc.id,true);_okVencFila=null;cerrarModal('modal-ok-venc');}
+  catch(e){document.getElementById('modal-ok-venc-alert').innerHTML=`<div class="alert alert-error">No se pudo dar el OK: ${esc(e.message||e)}</div>`;b.disabled=false;b.textContent='Sí, dar el OK';}
+}
+async function quitarOkVencimiento(id){
+  const f=_docFila(id);if(!f||!f.okVenc||rolEfectivo!=='admin')return;
+  if(!confirm(`¿Quitar el OK al vencimiento de ${`${f.apellido||''} ${f.nombre||''}`.trim()}? El aviso vuelve a aparecer.`))return;
+  try{await _guardarOkVencimiento(f.okVenc.id,false);}catch(e){alert('No se pudo quitar el OK: '+(e.message||e));}
+}
+
 function pintarControlDocs(){
   const cont=document.getElementById('ctrl-docs-content');if(!cont||!_ctrlDocsDatos)return;
   const D=_ctrlDocsDatos,propios=D.alcance==='propios';
@@ -2715,7 +2783,7 @@ function pintarControlDocs(){
           // b148: el documento dice «Sin vencimiento» (cédulas de personas mayores) ≠ vencimiento que no se leyó («sin dato»).
           :f.doc.sin_vencimiento&&!f.doc.vencimiento?'Sin vencimiento<div style="font-size:11px;color:var(--muted)">Lo dice el documento: es vitalicio</div>'
           :!f.doc.vencimiento?'<span style="color:var(--muted)">sin dato</span>'
-          :`${formatFecha(f.doc.vencimiento)}${f.venc?`<div style="font-size:11px;font-weight:600;color:${f.venc.rojo?'var(--red)':'var(--yellow)'}">⚠ ${f.venc.texto}</div>`:''}`;
+          :`${formatFecha(f.doc.vencimiento)}${f.venc?`<div style="font-size:11px;font-weight:600;color:${f.venc.rojo?'var(--red)':'var(--yellow)'}">⚠ ${f.venc.texto}</div>`:''}${_docOkVencimiento(f)}`;
         html+=`<tr><td>${nom}${f.bebe?' <span class="badge badge-l">bebé</span>':''}</td>${fichaCell}<td>${esc(f.vendedor||'—')}</td><td>${docCell}</td><td title="${f.edad?'A la fecha de ida':'Sin fecha de nacimiento: aparece al subir el documento'}">${_docEdadTexto(f.edad)}</td><td>${vencCell}</td></tr>`;
       }));
       html+='</tbody></table>';
